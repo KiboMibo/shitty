@@ -16,7 +16,7 @@ namespace stl {
     class ObjPool;
 }
 
-// The command palette (Cmd+K; Ctrl+Shift+K in pt on Linux): one list of
+// The command palette (Cmd+Shift+K; Ctrl+Shift+K in pt on Linux): one list of
 // what can be opened - bookmarks, ssh and Teleport hosts, folders, the
 // config's apps and environments, a few actions - searched as one, or
 // narrowed by a prefix: @ hosts, / folders, > actions, ! apps, $ env.

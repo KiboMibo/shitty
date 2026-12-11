@@ -641,7 +641,7 @@ quick-terminal window and both tab-bar placements are macOS-only.
 
 ### Command palette
 
-`Cmd+K` (in `pt` on Linux `Ctrl+Shift+K`) opens a palette over the middle of
+`Cmd+Shift+K` (in `pt` on Linux `Ctrl+Shift+K`) opens a palette over the middle of
 the terminal: one list of everything that can be opened, searched as you type
 with the matched letters lit, in sections — Bookmarks, SSH Hosts, Folders,
 Apps, Environments, Actions — with the picked row's details beside it. Nothing

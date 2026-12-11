@@ -794,6 +794,124 @@ STD_TEST_SUITE(SessionSet) {
         STD_INSIST(!harness.pty.writeResumed);
     }
 
+    STD_TEST(TextPasteOnlyRunsWhenSubmissionIsRequested) {
+        const bool modes[] = {false, true};
+        for (const bool bracketed : modes) {
+            Harness harness;
+            Vterm* const terminal = harness.sessions->activeTerminal();
+            Buffer& written = harness.pty.handles[0]->written;
+            terminal->feedPty(bracketed ? StringView(u8"\x1b[?2004h") : StringView(u8"\x1b[?2004l"));
+            STD_INSIST(terminal->state().bracketedPaste == bracketed);
+            written.reset();
+
+            terminal->paste(StringView(u8"echo hello"));
+            STD_INSIST(StringView(written) == (bracketed
+                ? StringView(u8"\x1b[200~echo hello\x1b[201~")
+                : StringView(u8"echo hello")));
+
+            written.reset();
+            terminal->paste(StringView(u8"echo hello"), true);
+            STD_INSIST(StringView(written) == (bracketed
+                ? StringView(u8"\x1b[200~echo hello\x1b[201~\r")
+                : StringView(u8"echo hello\r")));
+            size_t submissions = 0;
+            for (const auto ch : StringView(written)) {
+                submissions += ch == '\r';
+            }
+            STD_INSIST(submissions == 1);
+        }
+    }
+
+    STD_TEST(TextPastePreservesNewlineAndEmptyPayloadBehavior) {
+        const bool modes[] = {false, true};
+        for (const bool bracketed : modes) {
+            Harness harness;
+            Vterm* const terminal = harness.sessions->activeTerminal();
+            Buffer& written = harness.pty.handles[0]->written;
+            terminal->feedPty(bracketed ? StringView(u8"\x1b[?2004h") : StringView(u8"\x1b[?2004l"));
+            STD_INSIST(terminal->state().bracketedPaste == bracketed);
+            written.reset();
+
+            terminal->paste(StringView(u8"one\ntwo\n"));
+            STD_INSIST(StringView(written) == (bracketed
+                ? StringView(u8"\x1b[200~one\rtwo\r\x1b[201~")
+                : StringView(u8"one\rtwo\r")));
+
+            written.reset();
+            terminal->paste(StringView(u8"one\ntwo\n"), true);
+            STD_INSIST(StringView(written) == (bracketed
+                ? StringView(u8"\x1b[200~one\rtwo\r\x1b[201~\r")
+                : StringView(u8"one\rtwo\r\r")));
+
+            written.reset();
+            terminal->paste(StringView{});
+            STD_INSIST(StringView(written) == (bracketed
+                ? StringView(u8"\x1b[200~\x1b[201~")
+                : StringView{}));
+
+            written.reset();
+            terminal->paste(StringView{}, true);
+            STD_INSIST(StringView(written) == (bracketed
+                ? StringView(u8"\x1b[200~\x1b[201~\r")
+                : StringView(u8"\r")));
+        }
+    }
+
+    STD_TEST(TextPasteFollowsTheFocusedPaneAfterFocusAndClosure) {
+        Harness harness;
+        harness.options.panes = true;
+        STD_INSIST(harness.sessions->splitFocused(SplitDirection::Vertical));
+        STD_INSIST(harness.pty.handles.length() == 2);
+        Buffer closedPaneBytes;
+        harness.pty.handles[1]->log = &closedPaneBytes;
+        harness.sessions->activeTerminal()->feedPty(StringView(u8"\x1b[?2004h"));
+        STD_INSIST(harness.sessions->activeTerminal()->state().bracketedPaste);
+        harness.pty.handles[0]->written.reset();
+        harness.pty.handles[1]->written.reset();
+
+        harness.sessions->activeTerminal()->paste(StringView(u8"echo right"), true);
+        STD_INSIST(StringView(closedPaneBytes) == StringView(u8"\x1b[200~echo right\x1b[201~\r"));
+        STD_INSIST(harness.pty.handles[0]->written.length() == 0);
+
+        STD_INSIST(harness.sessions->focusNeighbour(PaneSide::Left));
+        harness.sessions->activeTerminal()->paste(StringView(u8"echo left"));
+        STD_INSIST(StringView(harness.pty.handles[0]->written) == StringView(u8"echo left"));
+        STD_INSIST(StringView(closedPaneBytes) == StringView(u8"\x1b[200~echo right\x1b[201~\r"));
+
+        STD_INSIST(harness.sessions->focusNeighbour(PaneSide::Right));
+        STD_INSIST(harness.sessions->closeFocusedPane());
+        STD_INSIST(harness.pty.destroyed == 1);
+        STD_INSIST(harness.sessions->count() == 1);
+        harness.sessions->activeTerminal()->paste(StringView(u8"echo survivor"), true);
+        STD_INSIST(StringView(harness.pty.handles[0]->written) == StringView(u8"echo leftecho survivor\r"));
+        STD_INSIST(StringView(closedPaneBytes) == StringView(u8"\x1b[200~echo right\x1b[201~\r"));
+    }
+
+    STD_TEST(TextPasteRunKeepsItsSubmissionInTheParkedWriteTransaction) {
+        Harness harness;
+        harness.pty.blockNextWrite = true;
+        harness.newTab();
+        Buffer sent;
+        harness.pty.handles[1]->log = &sent;
+        Vterm* const terminal = harness.sessions->activeTerminal();
+        terminal->feedPty(StringView(u8"\x1b[?2004h"));
+
+        terminal->paste(StringView(u8"echo blocked"), true);
+        STD_INSIST(harness.pty.writeEntered);
+        STD_INSIST(!harness.pty.writeResumed);
+        STD_INSIST(StringView(sent) == StringView(u8"\x1b[200~echo blocked\x1b[201~\r"));
+
+        terminal->sendBytes(StringView(u8"next"), true);
+        STD_INSIST(StringView(sent) == StringView(u8"\x1b[200~echo blocked\x1b[201~\r"));
+        STD_INSIST(harness.pty.handles[0]->written.length() == 0);
+
+        harness.closeTab();
+        STD_INSIST(harness.pty.destroyed == 1);
+        STD_INSIST(!harness.pty.writeResumed);
+        STD_INSIST(StringView(sent) == StringView(u8"\x1b[200~echo blocked\x1b[201~\r"));
+        STD_INSIST(harness.pty.handles[0]->written.length() == 0);
+    }
+
     // The natural-editing chords translate to their readline escapes on
     // the active session's PTY, in publish order.
     STD_TEST(ReadlineChordsReachThePty) {

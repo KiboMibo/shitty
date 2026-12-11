@@ -489,7 +489,7 @@ namespace {
         bool hasSelection() const;
         void selectionClear();
         void selectionRectangular();
-        void paste(StringView text);
+        void paste(StringView text, bool submit) override;
         bool pasteMimeNotification(bool primary);
         ScreenHyperlink resolveHyperlink(int pixelX, int pixelY) const;
         StringView hyperlinkAt(int pixelX, int pixelY);
@@ -582,7 +582,7 @@ namespace {
         void selectClear();
         void selectRectangularModeToggle();
 
-        void pasteSelection(StringView utf8_selection);
+        void pasteSelection(StringView utf8_selection, bool submit);
 
         Point selectionPoint(int pX, int pY) const;
         void getLocalEcho(const u8* const begin, const u8* const end, Buffer& out);
@@ -1412,7 +1412,7 @@ namespace {
         void selectionClear() override;
         void selectionRectangular() override;
         bool advanceSelectionAutoscroll() override;
-        void paste(StringView text) override;
+        void paste(StringView text, bool submit) override;
         bool pasteClipboard(bool primary) override;
         StringView hyperlinkAt(int pixelX, int pixelY) override;
 
@@ -2645,8 +2645,8 @@ void VtermImpl::selectionRectangular() {
     selectRectangularModeToggle();
 }
 
-void VtermImpl::paste(StringView text) {
-    pasteSelection(text);
+void VtermImpl::paste(StringView text, bool submit) {
+    pasteSelection(text, submit);
 }
 
 ScreenHyperlink VtermImpl::resolveHyperlink(int pixelX, int pixelY) const {
@@ -3365,8 +3365,8 @@ bool TestApiImpl::advanceSelectionAutoscroll() {
     return vterm->input.advanceSelectionAutoscroll(true);
 }
 
-void TestApiImpl::paste(StringView text) {
-    vterm->paste(text);
+void TestApiImpl::paste(StringView text, bool submit) {
+    vterm->paste(text, submit);
 }
 
 bool TestApiImpl::pasteClipboard(bool primary) {
@@ -10302,8 +10302,8 @@ void VtermImpl::selectRectangularModeToggle() {
     redraw();
 }
 
-void VtermImpl::pasteSelection(StringView utf8_selection) {
-    StringBuilder output(utf8_selection.length() + 12);
+void VtermImpl::pasteSelection(StringView utf8_selection, bool submit) {
+    StringBuilder output(utf8_selection.length() + 13);
 
     if (bracketedPasteMode) {
         output << StringView(u8"\x1b[200~");
@@ -10316,6 +10316,9 @@ void VtermImpl::pasteSelection(StringView utf8_selection) {
 
     if (bracketedPasteMode) {
         output << StringView(u8"\x1b[201~");
+    }
+    if (submit) {
+        output << StringView(u8"\r");
     }
 
     if (!output.empty()) {

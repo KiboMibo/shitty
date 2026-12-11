@@ -398,6 +398,7 @@ struct Composer {
     // particular terminal - and so the chord is registered even where no
     // module answers it, which is every platform but macOS today.
     stl::IntrusiveList toggleSidebarListeners;
+    stl::IntrusiveList quickAccessListeners;
     stl::IntrusiveList commandPaletteListeners;
     // One list per direct-selection chord; index N serves SelectTab1+N.
     stl::IntrusiveList selectTabListeners[9];

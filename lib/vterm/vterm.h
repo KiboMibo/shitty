@@ -204,6 +204,9 @@ struct Vterm {
     // Terminal actions are likewise invoked by the presenting client.
     virtual void copy() = 0;
     virtual void paste(bool primary) = 0;
+    // Optional submission follows the bracketed-paste closing sequence
+    // in the same PTY transaction, without touching the clipboard.
+    virtual void paste(stl::StringView text, bool submit = false) = 0;
     virtual void pageUp() = 0;
     virtual void pageDown() = 0;
     // Moves the view through the scrollback: positive rows scroll up

@@ -287,6 +287,9 @@ saveLines = 50000
 # CLI: -showWraps / +showWraps — Show a marker at the right edge of soft-wrapped lines.
 showWraps = false
 
+# CLI: -snippet NAME=COMMAND — A named command snippet for the quick-access palette (cmd+k); NAME is everything before the first '='. Enter runs it, Shift+Enter pastes it. Repeat for more.
+# snippet = ["k9s-dev=k9s -n ecosys-devops --context teleport-rwb-k8s.prod-el"]
+
 # CLI: -title TEXT — Set the initial window title.
 title = "Pretty"
 
@@ -413,7 +416,7 @@ osc52Select = "primary"
 # first = 0x2600
 # last = 0x27BF
 
-# app — A program the command palette (Cmd+K; Ctrl+Shift+K in pt on Linux)
+# app — A program the command palette (Cmd+Shift+K; Ctrl+Shift+K in pt on Linux)
 # opens by name, in a new tab or in the current shell. Each
 # [[app]] table has a name, the command the shell runs and, optionally,
 # the directory it starts in.

@@ -59,6 +59,131 @@ namespace {
 }
 
 STD_TEST_SUITE(Options) {
+    STD_TEST(SnippetArraysKeepOrderDuplicateNamesAndCommandBytes) {
+        auto pool = ObjPool::fromMemory();
+        Buffer config = writeTempConfig(StringView(u8"snippet = [\" build =  echo A=B \", \"build=echo second\"]\n"));
+        char program[] = "st";
+        char configFlag[] = "-config";
+        char* argv[] = {program, configFlag, config.cStr(), nullptr};
+
+        Options* const options = Options::create(*pool, *Brand::generic(), argv, 3);
+        unlink(config.cStr());
+
+        STD_INSIST(options->snippets.length() == 2);
+        STD_INSIST(options->snippets[0].name == StringView(u8"build"));
+        STD_INSIST(options->snippets[0].command == StringView(u8"  echo A=B "));
+        STD_INSIST(options->snippets[1].name == StringView(u8"build"));
+        STD_INSIST(options->snippets[1].command == StringView(u8"echo second"));
+    }
+
+    STD_TEST(RepeatedCommandLineSnippetsReplaceConfigAndOwnTheirStorage) {
+        auto pool = ObjPool::fromMemory();
+        Buffer config = writeTempConfig(StringView(u8"snippet = [\"configured=echo config\", \"other=echo other\"]\n"));
+        char program[] = "st";
+        char configFlag[] = "-config";
+        char snippetFlag[] = "-snippet";
+        char first[] = "first=echo one";
+        char second[] = "second=echo two";
+        char* argv[] = {program, configFlag, config.cStr(), snippetFlag, first, snippetFlag, second, nullptr};
+
+        Options* const options = Options::create(*pool, *Brand::generic(), argv, 7);
+        unlink(config.cStr());
+        memset(first, 'x', sizeof(first) - 1);
+        memset(second, 'y', sizeof(second) - 1);
+
+        STD_INSIST(options->snippets.length() == 2);
+        STD_INSIST(options->snippets[0].name == StringView(u8"first"));
+        STD_INSIST(options->snippets[0].command == StringView(u8"echo one"));
+        STD_INSIST(options->snippets[1].name == StringView(u8"second"));
+        STD_INSIST(options->snippets[1].command == StringView(u8"echo two"));
+    }
+
+    STD_TEST(SnippetArraysReplaceImportsAndAnEmptyArrayClearsThem) {
+        Buffer imported = writeTempConfig(StringView(u8"snippet = [\"imported=echo imported\", \"extra=echo extra\"]\n"));
+        const StringView replacements[] = {
+            StringView(), StringView(u8"snippet = [\"local=echo local\"]\n"), StringView(u8"snippet = []\n"),
+        };
+        for (size_t index = 0; index < 3; ++index) {
+            auto pool = ObjPool::fromMemory();
+            StringBuilder body;
+            body << StringView(u8"import = [\"") << StringView(imported) << StringView(u8"\"]\n") << replacements[index];
+            Buffer config = writeTempConfig(StringView(body));
+            char program[] = "st";
+            char configFlag[] = "-config";
+            char* argv[] = {program, configFlag, config.cStr(), nullptr};
+
+            Options* const options = Options::create(*pool, *Brand::generic(), argv, 3);
+            unlink(config.cStr());
+
+            STD_INSIST(options->snippets.length() == 2 - index);
+            if (index == 0) {
+                STD_INSIST(options->snippets[0].name == StringView(u8"imported"));
+                STD_INSIST(options->snippets[0].command == StringView(u8"echo imported"));
+                STD_INSIST(options->snippets[1].name == StringView(u8"extra"));
+                STD_INSIST(options->snippets[1].command == StringView(u8"echo extra"));
+            } else if (index == 1) {
+                STD_INSIST(options->snippets[0].name == StringView(u8"local"));
+                STD_INSIST(options->snippets[0].command == StringView(u8"echo local"));
+            }
+        }
+        unlink(imported.cStr());
+    }
+
+    STD_TEST(MalformedSnippetPairsHaveTheNameCommandDiagnostic) {
+        const StringView invalid[] = {
+            StringView(u8""), StringView(u8"name"), StringView(u8"=echo ok"),
+            StringView(u8" \t =echo ok"), StringView(u8"name="), StringView(u8"name= \t "),
+        };
+        for (const StringView text : invalid) {
+            auto pool = ObjPool::fromMemory();
+            Buffer value(text);
+            char program[] = "st";
+            char configFlag[] = "-config";
+            char emptyConfig[] = "/dev/null";
+            char snippetFlag[] = "-snippet";
+            char* argv[] = {program, configFlag, emptyConfig, snippetFlag, value.cStr(), nullptr};
+            bool threw = false;
+            try {
+                Options::create(*pool, *Brand::generic(), argv, 5, OptionsLoad::Reload);
+            } catch (Exception& error) {
+                threw = true;
+                STD_INSIST(error.description().search(StringView(u8"-snippet: expected name=command with nonempty name and command")) != nullptr);
+            }
+            STD_INSIST(threw);
+        }
+    }
+
+    STD_TEST(SnippetCommandControlsHaveTheOneLineDiagnostic) {
+        const u8 controls[] = {
+            0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+            0x08, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+            0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+            0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x7f,
+        };
+        static constexpr u8 hex[] = u8"0123456789abcdef";
+        for (const u8 control : controls) {
+            u8 escaped[] = u8"echo\\u0000hidden";
+            escaped[8] = hex[control >> 4];
+            escaped[9] = hex[control & 0x0f];
+            auto pool = ObjPool::fromMemory();
+            StringBuilder body;
+            body << StringView(u8"snippet = [\"bad=") << StringView(escaped) << StringView(u8"\"]\n");
+            Buffer config = writeTempConfig(StringView(body));
+            char program[] = "st";
+            char configFlag[] = "-config";
+            char* argv[] = {program, configFlag, config.cStr(), nullptr};
+            bool threw = false;
+            try {
+                Options::create(*pool, *Brand::generic(), argv, 3, OptionsLoad::Reload);
+            } catch (Exception& error) {
+                threw = true;
+                STD_INSIST(error.description().search(StringView(u8"-snippet: command must be one line without terminal control characters")) != nullptr);
+            }
+            unlink(config.cStr());
+            STD_INSIST(threw);
+        }
+    }
+
     STD_TEST(SymbolFontTablesParseFromConfig) {
         auto pool = ObjPool::fromMemory();
         Buffer config = writeTempConfig(StringView(
