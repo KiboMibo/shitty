@@ -1,0 +1,26 @@
+R2QA probe scene=corners tag=c-titled kind=glass field=0.10 SDK26=1 SDK27=1
+CORNERS titled=1 field=0.10
+RADII backdrop concentric(floor12) titled size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+RADII strip concentric-top/square-bottom size=900x32 effective=tl=16.00 tr=16.00 bl=0.00 br=0.00
+SHOT c-titled-titled: key=1 active=1 main=1
+STACK: 10 on-screen windows, front to back; capture 980x673@374,206
+  [ 0] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 1] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 2] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 3] wid=49152   r2qaprobe                                         900x593  @  414,246    MINE
+  [ 4] wid=49151   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 5] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 6] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [ 7] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [ 8] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [ 9] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT c-titled-titled: rc=0 requested 980x673 at 374,206 -> out/c-titled-titled.png
+MUT live floor demo (titled=1)
+RADII floor=12 baseline                  size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+RADII floor=0 NO invalidate (cached?)    size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+RADII floor=0 WITH invalidate            size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+RADII floor=20 NO invalidate (P11 stale?) size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+RADII floor=20 WITH invalidate           size=900x593 effective=tl=20.00 tr=20.00 bl=20.00 br=20.00
+RADII floor=12 restored                  size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+DONE shots=1 refused=0

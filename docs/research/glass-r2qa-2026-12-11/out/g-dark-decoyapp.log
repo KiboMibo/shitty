@@ -1,0 +1,2 @@
+R2QA probe scene=decoyapp tag=g-dark kind=glass field=0.10 SDK26=1 SDK27=1
+DECOYAPP up active=1 key=1, waiting for SIGTERM

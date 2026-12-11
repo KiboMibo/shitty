@@ -1,0 +1,78 @@
+======== g-dark ========
+g-dark-1-focused    Y=0.0185 bytes=[36.1, 37.0, 39.0] rowvar=0.00 bar_contrast=13.99
+g-dark-3-unkey      Y=0.0144 bytes=[31.3, 32.0, 34.0] rowvar=0.00 bar_contrast=14.87
+g-dark-5-inactive   Y=0.0144 bytes=[31.3, 32.0, 34.0] rowvar=0.00 bar_contrast=14.87
+g-dark-6-refocused  Y=0.0185 bytes=[36.1, 37.0, 39.0] rowvar=0.00 bar_contrast=13.99
+--- diffs (interior) ---
+1-focused -> 3-unkey: max=5 frac>2=1.0000 mean=5.00
+1-focused -> 5-inactive: max=5 frac>2=1.0000 mean=5.00
+3-unkey -> 5-inactive: max=0 frac>2=0.0000 mean=0.00
+1-focused -> 6-refocused: max=0 frac>2=0.0000 mean=0.00
+--- flicker (max consecutive delta in burst) ---
+unkey: frames=6 max_consecutive=0 focused->b0_max=5
+inactive: frames=6 max_consecutive=0 focused->b0_max=5
+======== g-light ========
+g-light-1-focused    Y=0.0814 bytes=[80.2, 80.4, 82.6] rowvar=0.00 bar_contrast=7.27
+g-light-3-unkey      Y=0.0740 bytes=[76.1, 76.9, 79.0] rowvar=0.00 bar_contrast=7.72
+g-light-5-inactive   Y=0.0740 bytes=[76.1, 76.9, 79.0] rowvar=0.00 bar_contrast=7.72
+g-light-6-refocused  Y=0.0814 bytes=[80.2, 80.4, 82.6] rowvar=0.00 bar_contrast=7.27
+--- diffs (interior) ---
+1-focused -> 3-unkey: max=5 frac>2=1.0000 mean=4.18
+1-focused -> 5-inactive: max=5 frac>2=1.0000 mean=4.18
+3-unkey -> 5-inactive: max=0 frac>2=0.0000 mean=0.00
+1-focused -> 6-refocused: max=0 frac>2=0.0000 mean=0.00
+--- flicker (max consecutive delta in burst) ---
+unkey: frames=6 max_consecutive=0 focused->b0_max=5
+inactive: frames=6 max_consecutive=0 focused->b0_max=5
+======== ba-dark ========
+ba-dark-1-focused    Y=0.0169 bytes=[35.0, 35.0, 37.0] rowvar=0.00 bar_contrast=14.31
+ba-dark-3-unkey      Y=0.0169 bytes=[35.0, 35.0, 37.0] rowvar=0.00 bar_contrast=14.31
+ba-dark-5-inactive   Y=0.0169 bytes=[35.0, 35.0, 37.0] rowvar=0.00 bar_contrast=14.31
+ba-dark-6-refocused  Y=0.0169 bytes=[35.0, 35.0, 37.0] rowvar=0.00 bar_contrast=14.31
+--- diffs (interior) ---
+1-focused -> 3-unkey: max=0 frac>2=0.0000 mean=0.00
+1-focused -> 5-inactive: max=0 frac>2=0.0000 mean=0.00
+3-unkey -> 5-inactive: max=0 frac>2=0.0000 mean=0.00
+1-focused -> 6-refocused: max=0 frac>2=0.0000 mean=0.00
+--- flicker (max consecutive delta in burst) ---
+unkey: frames=6 max_consecutive=0 focused->b0_max=0
+inactive: frames=6 max_consecutive=0 focused->b0_max=0
+======== ba-light ========
+ba-light-1-focused    Y=0.0398 bytes=[56.0, 56.0, 58.8] rowvar=0.00 bar_contrast=10.67
+ba-light-3-unkey      Y=0.0398 bytes=[56.0, 56.0, 58.8] rowvar=0.00 bar_contrast=10.67
+ba-light-5-inactive   Y=0.0398 bytes=[56.0, 56.0, 58.8] rowvar=0.00 bar_contrast=10.67
+ba-light-6-refocused  Y=0.0398 bytes=[56.0, 56.0, 58.8] rowvar=0.00 bar_contrast=10.67
+--- diffs (interior) ---
+1-focused -> 3-unkey: max=0 frac>2=0.0000 mean=0.00
+1-focused -> 5-inactive: max=0 frac>2=0.0000 mean=0.00
+3-unkey -> 5-inactive: max=0 frac>2=0.0000 mean=0.00
+1-focused -> 6-refocused: max=0 frac>2=0.0000 mean=0.00
+--- flicker (max consecutive delta in burst) ---
+unkey: frames=6 max_consecutive=0 focused->b0_max=0
+inactive: frames=6 max_consecutive=0 focused->b0_max=0
+======== bf-dark ========
+bf-dark-1-focused    Y=0.0169 bytes=[35.0, 35.0, 37.0] rowvar=0.00 bar_contrast=14.31
+bf-dark-3-unkey      Y=0.0209 bytes=[40.9, 39.0, 42.5] rowvar=0.00 bar_contrast=13.51
+bf-dark-5-inactive   Y=0.0209 bytes=[40.9, 39.0, 42.5] rowvar=0.00 bar_contrast=13.51
+bf-dark-6-refocused  Y=0.0169 bytes=[35.0, 35.0, 37.0] rowvar=0.00 bar_contrast=14.31
+--- diffs (interior) ---
+1-focused -> 3-unkey: max=7 frac>2=1.0000 mean=6.13
+1-focused -> 5-inactive: max=7 frac>2=1.0000 mean=6.13
+3-unkey -> 5-inactive: max=0 frac>2=0.0000 mean=0.00
+1-focused -> 6-refocused: max=0 frac>2=0.0000 mean=0.00
+--- flicker (max consecutive delta in burst) ---
+unkey: frames=6 max_consecutive=0 focused->b0_max=7
+inactive: frames=6 max_consecutive=0 focused->b0_max=7
+======== bf-light ========
+bf-light-1-focused    Y=0.0398 bytes=[56.0, 56.0, 58.8] rowvar=0.00 bar_contrast=10.67
+bf-light-3-unkey      Y=0.0209 bytes=[40.9, 39.0, 42.5] rowvar=0.00 bar_contrast=13.51
+bf-light-5-inactive   Y=0.0209 bytes=[40.9, 39.0, 42.5] rowvar=0.00 bar_contrast=13.51
+bf-light-6-refocused  Y=0.0398 bytes=[56.0, 56.0, 58.8] rowvar=0.00 bar_contrast=10.67
+--- diffs (interior) ---
+1-focused -> 3-unkey: max=17 frac>2=1.0000 mean=16.97
+1-focused -> 5-inactive: max=17 frac>2=1.0000 mean=16.97
+3-unkey -> 5-inactive: max=0 frac>2=0.0000 mean=0.00
+1-focused -> 6-refocused: max=0 frac>2=0.0000 mean=0.00
+--- flicker (max consecutive delta in burst) ---
+unkey: frames=6 max_consecutive=0 focused->b0_max=17
+inactive: frames=6 max_consecutive=0 focused->b0_max=17

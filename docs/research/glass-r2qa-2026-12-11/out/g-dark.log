@@ -1,0 +1,281 @@
+R2QA probe scene=focus tag=g-dark kind=glass field=0.10 SDK26=1 SDK27=1
+FOCUS kind=glass field=0.10 backdrop=R2QAGlassBackdrop
+WITNESS windowDidBecomeKey #1
+WITNESS appDidBecomeActive #1
+SHOT g-dark-1-focused: key=1 active=1 main=1
+STACK: 10 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 1] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 2] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 3] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 4] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 5] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 6] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [ 7] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [ 8] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [ 9] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-1-focused: rc=0 requested 980x641 at 374,238 -> out/g-dark-1-focused.png
+WITNESS windowDidResignKey #1
+SHOT g-dark-2-unkey-b0: key=0 active=1 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49175   r2qaprobe                                         220x140  @    8,969    misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-2-unkey-b0: rc=0 requested 980x641 at 374,238 -> out/g-dark-2-unkey-b0.png
+SHOT g-dark-2-unkey-b1: key=0 active=1 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49175   r2qaprobe                                         220x140  @    8,969    misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-2-unkey-b1: rc=0 requested 980x641 at 374,238 -> out/g-dark-2-unkey-b1.png
+SHOT g-dark-2-unkey-b2: key=0 active=1 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49175   r2qaprobe                                         220x140  @    8,969    misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-2-unkey-b2: rc=0 requested 980x641 at 374,238 -> out/g-dark-2-unkey-b2.png
+SHOT g-dark-2-unkey-b3: key=0 active=1 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49175   r2qaprobe                                         220x140  @    8,969    misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-2-unkey-b3: rc=0 requested 980x641 at 374,238 -> out/g-dark-2-unkey-b3.png
+SHOT g-dark-2-unkey-b4: key=0 active=1 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49175   r2qaprobe                                         220x140  @    8,969    misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-2-unkey-b4: rc=0 requested 980x641 at 374,238 -> out/g-dark-2-unkey-b4.png
+SHOT g-dark-2-unkey-b5: key=0 active=1 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49175   r2qaprobe                                         220x140  @    8,969    misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-2-unkey-b5: rc=0 requested 980x641 at 374,238 -> out/g-dark-2-unkey-b5.png
+SHOT g-dark-3-unkey: key=0 active=1 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49175   r2qaprobe                                         220x140  @    8,969    misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-3-unkey: rc=0 requested 980x641 at 374,238 -> out/g-dark-3-unkey.png
+LEVEL1 key=0 active=1 resignKey=1 resignActive=0
+WITNESS appDidResignActive #1
+DECOY ready=1 active=0 key=0 resignActive=1
+SHOT g-dark-4-inactive-b0: key=0 active=0 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49176   r2qaprobe                                         220x140  @    8,33     misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-4-inactive-b0: rc=0 requested 980x641 at 374,238 -> out/g-dark-4-inactive-b0.png
+SHOT g-dark-4-inactive-b1: key=0 active=0 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49176   r2qaprobe                                         220x140  @    8,33     misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-4-inactive-b1: rc=0 requested 980x641 at 374,238 -> out/g-dark-4-inactive-b1.png
+SHOT g-dark-4-inactive-b2: key=0 active=0 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49176   r2qaprobe                                         220x140  @    8,33     misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-4-inactive-b2: rc=0 requested 980x641 at 374,238 -> out/g-dark-4-inactive-b2.png
+SHOT g-dark-4-inactive-b3: key=0 active=0 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49176   r2qaprobe                                         220x140  @    8,33     misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-4-inactive-b3: rc=0 requested 980x641 at 374,238 -> out/g-dark-4-inactive-b3.png
+SHOT g-dark-4-inactive-b4: key=0 active=0 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49176   r2qaprobe                                         220x140  @    8,33     misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-4-inactive-b4: rc=0 requested 980x641 at 374,238 -> out/g-dark-4-inactive-b4.png
+SHOT g-dark-4-inactive-b5: key=0 active=0 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49176   r2qaprobe                                         220x140  @    8,33     misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-4-inactive-b5: rc=0 requested 980x641 at 374,238 -> out/g-dark-4-inactive-b5.png
+SHOT g-dark-5-inactive: key=0 active=0 main=0
+STACK: 13 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49176   r2qaprobe                                         220x140  @    8,33     misses-rect
+  [ 6] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 7] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 8] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 9] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [10] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [11] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [12] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-5-inactive: rc=0 requested 980x641 at 374,238 -> out/g-dark-5-inactive.png
+WITNESS windowDidBecomeKey #2
+WITNESS appDidBecomeActive #2
+SHOT g-dark-6-refocused: key=1 active=1 main=1
+STACK: 12 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=49174   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 1] wid=49173   Window Server            StatusIndicator           28x28   @ 1702,1      misses-rect
+  [ 2] wid=49148   MenuBarAgent                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=46831   Window Server            Menubar                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     Thaw                     Menu Bar Overlay        1728x38   @    0,33     misses-rect
+  [ 5] wid=49172   r2qaprobe                                         900x561  @  414,278    MINE
+  [ 6] wid=49171   r2qaprobe                                        1728x1117 @    0,0      MINE
+  [ 7] wid=46563   Orca                                             1728x32   @    0,33     below-backdrop
+  [ 8] wid=46556   Orca                     Orca                    1728x1084 @    0,33     below-backdrop
+  [ 9] wid=46567   WindowManager            Fullscreen Backdrop     1728x1117 @    0,0      below-backdrop
+  [10] wid=46585   WindowManager            Wallpaper               1728x1117 @    0,0      below-backdrop
+  [11] wid=3       Window Server            Display 1 Backstop      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT g-dark-6-refocused: rc=0 requested 980x641 at 374,238 -> out/g-dark-6-refocused.png
+REFOCUS key=1 active=1 becomeKey=2 becomeActive=2
+DONE shots=16 refused=0
+WITNESS windowDidResignKey #2

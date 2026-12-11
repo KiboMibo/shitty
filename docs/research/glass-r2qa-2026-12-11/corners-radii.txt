@@ -1,0 +1,21 @@
+out/c-titled.log:CORNERS titled=1 field=0.10
+out/c-titled.log:RADII backdrop concentric(floor12) titled size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+out/c-titled.log:RADII strip concentric-top/square-bottom size=900x32 effective=tl=16.00 tr=16.00 bl=0.00 br=0.00
+out/c-titled.log:MUT live floor demo (titled=1)
+out/c-titled.log:RADII floor=12 baseline                  size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+out/c-titled.log:RADII floor=0 NO invalidate (cached?)    size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+out/c-titled.log:RADII floor=0 WITH invalidate            size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+out/c-titled.log:RADII floor=20 NO invalidate (P11 stale?) size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+out/c-titled.log:RADII floor=20 WITH invalidate           size=900x593 effective=tl=20.00 tr=20.00 bl=20.00 br=20.00
+out/c-titled.log:RADII floor=12 restored                  size=900x593 effective=tl=16.00 tr=16.00 bl=16.00 br=16.00
+out/c-titled.log:DONE shots=1 refused=0
+out/c-borderless.log:CORNERS titled=0 field=0.10
+out/c-borderless.log:RADII backdrop concentric(floor12) borderless size=900x561 effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/c-borderless.log:MUT live floor demo (titled=0)
+out/c-borderless.log:RADII floor=12 baseline                  size=900x561 effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/c-borderless.log:RADII floor=0 NO invalidate (cached?)    size=900x561 effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/c-borderless.log:RADII floor=0 WITH invalidate            size=900x561 effective=tl=0.00 tr=0.00 bl=0.00 br=0.00
+out/c-borderless.log:RADII floor=20 NO invalidate (P11 stale?) size=900x561 effective=tl=0.00 tr=0.00 bl=0.00 br=0.00
+out/c-borderless.log:RADII floor=20 WITH invalidate           size=900x561 effective=tl=20.00 tr=20.00 bl=20.00 br=20.00
+out/c-borderless.log:RADII floor=12 restored                  size=900x561 effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/c-borderless.log:DONE shots=1 refused=0
