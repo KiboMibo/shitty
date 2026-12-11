@@ -106,7 +106,7 @@ STD_TEST_SUITE(InputBindings) {
     // that exact chord as its Super-only case because cmd+c was already
     // the platform Copy binding. A chord claimed to do nothing is a
     // chord taken away from whatever wanted it.
-    // The command palette: cmd+k on the Mac whatever the tab bar; on
+    // The command palette: cmd+shift+k on the Mac whatever the tab bar; on
     // Linux ctrl+shift+k, both forms of the letter, and only with the
     // list pt draws - without it the chord is the program's.
     STD_TEST(OpensThePaletteOnItsChord) {
@@ -117,8 +117,11 @@ STD_TEST_SUITE(InputBindings) {
         CountBinding listener;
         composer.commandPaletteListeners.pushBack(&listener);
 #if defined(__APPLE__)
-        STD_INSIST(composer.inputBindings->key({InputKey::Printable, InputAction::Press, InputSuper, 0, 'k'}));
+        STD_INSIST(composer.inputBindings->key({InputKey::Printable, InputAction::Press, InputSuper | InputShift, 0, 'k'}));
         STD_INSIST(listener.calls == 1);
+        STD_INSIST(composer.inputBindings->key({InputKey::Printable, InputAction::Release, InputSuper | InputShift, 0, 'k'}));
+        STD_INSIST(composer.inputBindings->key({InputKey::Printable, InputAction::Press, InputSuper | InputShift, 0, 'K'}));
+        STD_INSIST(listener.calls == 2);
 #else
         STD_INSIST(!options.sidebarTabs);
         STD_INSIST(!composer.inputBindings->key({InputKey::Printable, InputAction::Press, InputControl | InputShift, 0, 'k'}));
@@ -163,6 +166,48 @@ STD_TEST_SUITE(InputBindings) {
 #else
         STD_INSIST(!consumed);
         STD_INSIST(listener.calls == 0);
+#endif
+    }
+
+    STD_TEST(QuickAccessClaimsOnlyTheMacOsChordWithoutOptionalFeatures) {
+        auto pool = ObjPool::fromMemory();
+        Composer& composer = *pool->make<Composer>(pool.mutPtr());
+        Options options;
+        options.sidebarTabs = false;
+        options.tabs = false;
+        options.panes = false;
+        options.naturalEditing = false;
+        composer.setOptions(&options);
+        CountBinding listener;
+        composer.quickAccessListeners.pushBack(&listener);
+        CountBinding paletteListener;
+        composer.commandPaletteListeners.pushBack(&paletteListener);
+
+        STD_INSIST(!composer.inputBindings->key({InputKey::Printable, InputAction::Press, 0, 0, 'k'}));
+        STD_INSIST(!composer.inputBindings->key({InputKey::Printable, InputAction::Press, InputControl, 0, 'k'}));
+        const bool paletteConsumed = composer.inputBindings->key({InputKey::Printable, InputAction::Press, InputSuper | InputShift, 0, 'k'});
+        STD_INSIST(!composer.inputBindings->key({InputKey::Printable, InputAction::Press, InputSuper, 0, 'q'}));
+        STD_INSIST(listener.calls == 0);
+#if defined(__APPLE__)
+        STD_INSIST(paletteConsumed);
+        STD_INSIST(paletteListener.calls == 1);
+        STD_INSIST(composer.inputBindings->key({InputKey::Printable, InputAction::Release, InputSuper | InputShift, 0, 'k'}));
+#else
+        STD_INSIST(!paletteConsumed);
+        STD_INSIST(paletteListener.calls == 0);
+#endif
+
+        const bool consumed = composer.inputBindings->key({InputKey::Printable, InputAction::Press, InputSuper, 0, 'k'});
+#if defined(__APPLE__)
+        STD_INSIST(consumed);
+        STD_INSIST(listener.calls == 1);
+        STD_INSIST(paletteListener.calls == 1);
+        STD_INSIST(composer.inputBindings->key({InputKey::Printable, InputAction::Release, InputSuper, 0, 'k'}));
+#else
+        STD_INSIST(!consumed);
+        STD_INSIST(listener.calls == 0);
+        STD_INSIST(paletteListener.calls == 0);
+        STD_INSIST(!composer.inputBindings->key({InputKey::Printable, InputAction::Release, InputSuper, 0, 'k'}));
 #endif
     }
 

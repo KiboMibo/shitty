@@ -2344,7 +2344,17 @@ void WindowImpl::focused(bool value) {
     // style mask, so a quick window should never actually get here with
     // it set; this is a fallback in case something iconifies it anyway.
     if (!value && quick && !window.miniaturized && visible()) {
-        requestHide();
+        // A nonactivating child palette takes key status without leaving the terminal.
+        bool childPanelVisible = false;
+        for (NSWindow* child in window.childWindows) {
+            if ([child isKindOfClass:[NSPanel class]] && (child.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0 && child.visible) {
+                childPanelVisible = true;
+                break;
+            }
+        }
+        if (!childPanelVisible) {
+            requestHide();
+        }
     }
 }
 

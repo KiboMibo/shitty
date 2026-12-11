@@ -12,7 +12,7 @@ namespace stl {
 
 struct Composer;
 
-// macOS-only: the command palette (palette_session.h) on Cmd+K, a panel
+// macOS-only: the command palette (palette_session.h) on Cmd+Shift+K, a panel
 // over the middle of the terminal with a field that takes the keys while
 // it is up. Off macOS nothing defines this; pt on Wayland draws its own
 // in ui_wayland_chrome.cpp.

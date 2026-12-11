@@ -30,7 +30,7 @@ namespace {
 }
 
 // The palette's field: an ordinary text field, first responder while the
-// palette is up. Its chords - Cmd+Return, Cmd+B, Cmd+K and the editing
+// palette is up. Its chords - Cmd+Return, Cmd+B, Cmd+Shift+K and the editing
 // ones, for want of an Edit menu - are answered here.
 @interface TerminalPaletteField: NSTextField {
     @public
@@ -299,7 +299,7 @@ namespace {
         owner->session.bookmarkPicked();
         return YES;
     }
-    if ([key isEqualToString:@"k"]) {
+    if ([key isEqualToString:@"k"] && (flags & NSEventModifierFlagShift) != 0) {
         owner->close();
         return YES;
     }

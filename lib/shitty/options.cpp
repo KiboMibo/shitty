@@ -18,6 +18,7 @@
 
 #include "toml.h"
 #include "brand.h"
+#include "command_snippet.h"
 #include "darts.h"
 #include "quick_geometry.h"
 #include "terminal_colors.h"
@@ -143,6 +144,7 @@ namespace {
         {"rv", OptionKind::NoArg, "true", "false", "Reverse video"},
         {"saveLines", OptionKind::SepArg, nullptr, "50000", "Lines of scrollback history"},
         {"shell", OptionKind::SepArg, nullptr, nullptr, "Shell program to run"},
+        {"snippet", OptionKind::SepArg, nullptr, nullptr, "A named command snippet for the quick-access palette; name=command, repeat the CLI flag for more", false, "name=command"},
         {"showWraps", OptionKind::NoArg, "true", "false", "Show wrap marks at right margin"},
         {"title", OptionKind::SepArg, nullptr, nullptr, "Window title"},
         {"titleFallback", OptionKind::SepArg, nullptr, "process", "Title when the app sets none: process or none"},
@@ -231,7 +233,9 @@ namespace {
         Vector<PaletteApp> configApps;
         Vector<PaletteEnv> configEnvs;
         Vector<StringView> configRemaps;
+        Vector<StringView> configSnippets;
         Vector<StringView> configUriSchemes;
+        Vector<StringView> cliSnippets;
         OptionsLoad load;
         bool desktopLaunch;
         bool configSyntaxError = false;
@@ -246,6 +250,9 @@ Vector<StringView>* OptionsParser::configList(StringView name) {
     }
     if (name == StringView(u8"remap")) {
         return &configRemaps;
+    }
+    if (name == StringView(u8"snippet")) {
+        return &configSnippets;
     }
     if (name == StringView(u8"uriScheme")) {
         return &configUriSchemes;
@@ -1347,6 +1354,9 @@ void OptionsParser::initialize(int* argc, char** argv) {
                 if (StringView(option->option) == StringView(u8"remap")) {
                     remaps.pushBack(value);
                 }
+                if (StringView(option->option) == StringView(u8"snippet")) {
+                    cliSnippets.pushBack(value);
+                }
                 if (StringView(option->option) == StringView(u8"uriScheme")) {
                     uriSchemes.pushBack(value);
                 }
@@ -1479,6 +1489,23 @@ void OptionsParser::parse() {
         paletteEnvs.append(configEnvs.data(), configEnvs.length());
         if (remaps.empty()) {
             remaps.append(configRemaps.data(), configRemaps.length());
+        }
+        const Vector<StringView>& snippetValues = cliSnippets.empty() ? configSnippets : cliSnippets;
+        for (const StringView text : snippetValues) {
+            CommandSnippet snippet;
+            if (!parseSnippet(text, snippet.name, snippet.command)) {
+                StringView name;
+                StringView command;
+                if (text.split('=', name, command)) {
+                    for (const u8 byte : command) {
+                        if ((byte < 0x20 && byte != '\t') || byte == 0x7f) {
+                            raiseError(StringView(u8"-snippet: command must be one line without terminal control characters"));
+                        }
+                    }
+                }
+                raiseError(StringView(u8"-snippet: expected name=command with nonempty name and command"));
+            }
+            snippets.pushBack(snippet);
         }
         if (uriSchemes.empty()) {
             uriSchemes.append(configUriSchemes.data(), configUriSchemes.length());

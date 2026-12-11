@@ -73,6 +73,11 @@ struct SymbolFontSpan {
     stl::StringView font;
 };
 
+struct CommandSnippet {
+    stl::StringView name;
+    stl::StringView command;
+};
+
 // A program the command palette opens by name ([[app]] in the config):
 // run by the shell, in `directory` when one is given.
 struct PaletteApp {
@@ -88,9 +93,9 @@ struct PaletteEnv {
     stl::StringView variables;
 };
 
-// Every string lives in the ObjPool the instance was created in, NUL
-// terminated, so a view's data() doubles as a C string for the libc
-// calls that need one.
+// Strings live in the ObjPool the instance was created in. Whole option
+// values are NUL terminated; parsed snippet names are subviews and must
+// be read by length rather than passed as C strings.
 //
 // The member initializers below are NOT the product's defaults, and are
 // not meant to be. Production never reads one: OptionsParser::parse()
@@ -183,6 +188,7 @@ struct Options {
     stl::Vector<PaletteApp> paletteApps;
     stl::Vector<PaletteEnv> paletteEnvs;
     stl::Vector<stl::StringView> remaps;
+    stl::Vector<CommandSnippet> snippets;
     stl::Vector<stl::StringView> uriSchemes;
     // The lowercased spellings of uriSchemes, interned as a trie at
     // parse time; the host adapter answers scheme policy from it.
