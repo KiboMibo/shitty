@@ -9,6 +9,7 @@
 #include "process_directory.h"
 #include "startup.h"
 #include "composer.h"
+#include "session.h"
 #include "tint_coat.h"
 #include "input_bindings.h"
 #include "ui_sidebar_tabs.h"
@@ -916,6 +917,265 @@ STD_TEST_SUITE(SidebarTabsUi) {
 
         STD_INSIST(composer.chromeReserve(ChromeSide::Left) == 400);
         STD_INSIST(composer.geometry.columns == 150);
+    }
+}
+
+// R3-test. The glass chrome's colour decisions live behind AppKit's main
+// queue: project() dispatches apply() there, and no unit test drains it
+// (the runner's group mode executes tests on a worker thread while the
+// main thread joins). The pill's tintColor - the one line T7 left without
+// an observer - is therefore unreachable from an ordinary test body.
+//
+// The mechanism below reaches it anyway, without touching production: a
+// muted probe test does the AppKit work on the MAIN thread, and an always-
+// running observer re-execs this same binary with a filter naming the
+// probe and no --threads, which selects the synchronous pool (main thread).
+// The child drives the real Cocoa platform, the real session set and the
+// real chrome, then reads the pill off the live view hierarchy - the same
+// hierarchy windowBackdropIsGlass() asks. The parent asserts the child ran
+// the probe and passed.
+//
+// Everything AppKit is messaged through the Objective-C runtime's C API
+// because this file is compiled as C++, not Objective-C++. On arm64 (this
+// machine and the macos-15 CI runners) objc_msgSend returns CGFloat in
+// registers, so the plain function-pointer casts below are correct.
+#include <objc/runtime.h>
+#include <objc/message.h>
+// CoreFoundation drags in Carbon's Point and Rect, and the project has its
+// own of both (lib/vterm/point.h, rect.h). Bracket the import the same way
+// the .mm callers of ui_window_tint.h do, so the two do not collide.
+#define Point MacLegacyPoint
+#define Rect MacLegacyRect
+#include <CoreFoundation/CoreFoundation.h>
+#undef Point
+#undef Rect
+#include <mach-o/dyld.h>
+#include <plt/platform_cocoa.h>
+#include <cmath>
+
+namespace {
+    id msg0(id obj, const char* sel) {
+        return ((id(*)(id, SEL))objc_msgSend)(obj, sel_registerName(sel));
+    }
+    double msgDouble0(id obj, const char* sel) {
+        return ((double(*)(id, SEL))objc_msgSend)(obj, sel_registerName(sel));
+    }
+    bool msgIsKind(id obj, Class cls) {
+        return ((bool(*)(id, SEL, Class))objc_msgSend)(obj, sel_registerName("isKindOfClass:"), cls);
+    }
+    unsigned long msgCount(id obj) {
+        return ((unsigned long(*)(id, SEL))objc_msgSend)(obj, sel_registerName("count"));
+    }
+    id msgAtIndex(id obj, unsigned long at) {
+        return ((id(*)(id, SEL, unsigned long))objc_msgSend)(obj, sel_registerName("objectAtIndex:"), at);
+    }
+
+    // Re-exec this binary with a single test filter, on the main thread
+    // (no --threads -> SyncThreadPool). Returns the child's exit code and
+    // captures its stdout so the caller can prove the probe actually ran.
+    int runProbeChild(const char* filter, StringBuilder& out) {
+        char path[4096];
+        uint32_t size = (uint32_t)(sizeof(path));
+        STD_INSIST(_NSGetExecutablePath(path, &size) == 0);
+
+        int fds[2];
+        STD_INSIST(::pipe(fds) == 0);
+        const pid_t child = ::fork();
+        STD_INSIST(child >= 0);
+        if (child == 0) {
+            ::close(fds[0]);
+            ::dup2(fds[1], STDOUT_FILENO);
+            ::close(fds[1]);
+            char filterArg[256];
+            ::snprintf(filterArg, sizeof(filterArg), "%s", filter);
+            char* argv[] = {path, filterArg, nullptr};
+            ::execv(path, argv);
+            ::_exit(127);
+        }
+        ::close(fds[1]);
+        char buf[4096];
+        for (;;) {
+            const ssize_t n = ::read(fds[0], buf, sizeof(buf));
+            if (n <= 0) {
+                break;
+            }
+            out.append(buf, (size_t)(n));
+        }
+        ::close(fds[0]);
+        int status = 0;
+        STD_INSIST(::waitpid(child, &status, 0) == child);
+        return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    }
+}
+
+namespace {
+    // The first NSGlassEffectView among a view's direct subviews, or nil.
+    // The pill is parented to the content view beside the panel; the
+    // window's backdrop is a sibling of the content view in the frame
+    // view, so the two are told apart by which superview is asked.
+    id findGlassSubview(id view, Class glassCls) {
+        if (view == nil || glassCls == NULL) {
+            return nil;
+        }
+        id subviews = msg0(view, "subviews");
+        const unsigned long count = msgCount(subviews);
+        for (unsigned long at = 0; at < count; ++at) {
+            id const sub = msgAtIndex(subviews, at);
+            if (msgIsKind(sub, glassCls)) {
+                return sub;
+            }
+        }
+        return nil;
+    }
+
+    // Drain the main queue until the chrome's deferred apply() has run, or
+    // a bounded number of turns pass. apply() is dispatched by project();
+    // on the main thread (the re-exec'd child) the run loop delivers it.
+    void pumpUntilPill(id content, Class glassCls, id& pill) {
+        for (int turn = 0; turn < 200; ++turn) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+            pill = findGlassSubview(content, glassCls);
+            if (pill != nil) {
+                return;
+            }
+        }
+    }
+}
+
+STD_TEST_SUITE(ChromeGlassProbe) {
+    // Muted: runs only when the observer below names it explicitly, in a
+    // child re-exec'd without --threads so the body is on the MAIN thread
+    // and the main queue can be drained. It drives the real Cocoa platform
+    // (which installs the glass backdrop), the real session set and the
+    // real sidebar chrome, then reads the active tab's pill tintColor off
+    // the live view hierarchy - the same hierarchy windowBackdropIsGlass()
+    // asks. This is the observer T7 left missing: the tint is opts->bg at
+    // opts->sidebarTabTint/100, and nothing else in the tree reads it back.
+    STD_TEST(_GlassPillTintProbe) {
+        // AppKit must be driven from the main thread. The observer below
+        // re-execs this binary without --threads to land here on it; if the
+        // probe is instead force-included on a worker (an explicit filter
+        // in group mode), delegate to a main-thread child rather than let
+        // NSWindow creation raise on the wrong thread.
+        const bool onMain = ((bool(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSThread"), sel_registerName("isMainThread"));
+        if (!onMain) {
+            StringBuilder out;
+            const int rc = runProbeChild("ChromeGlassProbe::_GlassPillTintProbe", out);
+            STD_INSIST(StringView(out).search(StringView(u8"+ ChromeGlassProbe::_GlassPillTintProbe")) != nullptr);
+            STD_INSIST(rc == 0);
+            return;
+        }
+        auto pool = ObjPool::fromMemory();
+        Options options;
+        options.border = 0;
+        options.sidebarTabs = true;
+        options.sidebarWidth = 200;
+        options.backgroundOpacity = 60;
+        // Premises (F7): the tint is not the default 65, so a constant
+        // 0.65 left in place of the option is distinguishable; and fg is
+        // not bg, so a tint pulled from fg instead of bg is distinguishable.
+        options.sidebarTabTint = 42;
+        options.vt.bg = Color{46, 52, 64};
+        options.vt.fg = Color{216, 222, 233};
+        STD_INSIST(options.sidebarTabTint != 65);
+        STD_INSIST(options.vt.bg.red != options.vt.fg.red);
+
+        Composer& composer = *pool->make<Composer>(pool.mutPtr());
+        composer.platform = plt::createCocoaPlatform(*pool);
+        plt::WindowOptions wopts;
+        wopts.width = 800;
+        wopts.height = 600;
+        wopts.quick = true;
+        wopts.backgroundOpacity = 60;
+        wopts.backdrop = plt::Backdrop::Glass;
+        composer.window = composer.platform->createWindow(*pool, wopts);
+        composer.installVtHost();
+        composer.geometry.setCellPixelSize(8, 16);
+        composer.setOptions(&options);
+
+        // A real first tab, so the list has a row for the pill to stand on.
+        Pty* const pty = createPty(*pool, *composer.platform->scheduler(), composer.platform);
+        composer.pty = pty;
+        char program[] = "ui_sidebar_tabs_ut";
+        char execute[] = "-e";
+        char shell[] = "/bin/sh";
+        char flag[] = "-c";
+        char script[] = "sleep 2";
+        char* argv[] = {program, execute, shell, flag, script, nullptr};
+        const LaunchCommand command = buildLaunchCommand(5, argv, StringView(), false);
+        composer.launch = &command;
+        composer.sessions = SessionSet::create(composer);
+        composer.resize(800, 600);
+
+        createSidebarTabsUi(*pool, composer);
+        publish(composer.sessionsChangedListeners);
+
+        STD_INSIST(composer.window->renderContext().backend == plt::RenderBackend::Cocoa);
+        id const window = (id)(composer.window->renderContext().window);
+        STD_INSIST(window != nil);
+        id const content = msg0(window, "contentView");
+        STD_INSIST(content != nil);
+        id const frame = msg0(content, "superview");
+        STD_INSIST(frame != nil);
+
+        Class const glassCls = objc_getClass("NSGlassEffectView");
+        // The backdrop the platform installed, asked of the frame view.
+        id const backdrop = findGlassSubview(frame, glassCls);
+        id pill = nil;
+        pumpUntilPill(content, glassCls, pill);
+
+        if (glassCls == NULL || backdrop == nil) {
+            // No system glass (an older macOS, or the SDK compiled the
+            // glass out): the chrome must stand its pill down rather than
+            // float a sheet over a backdrop that is not there. This is the
+            // silent-fallback contract, and it is a real assertion - a
+            // chrome that conjured a pill from the option alone would put
+            // an NSGlassEffectView here and fail.
+            STD_INSIST(pill == nil);
+            return;
+        }
+
+        // Glass is behind the window: the pill must exist and carry the
+        // theme's bg at the option's fraction - not fg, not /255, not a
+        // constant.
+        STD_INSIST(pill != nil);
+        id const tint = msg0(pill, "tintColor");
+        STD_INSIST(tint != nil);
+        const double r = msgDouble0(tint, "redComponent");
+        const double g = msgDouble0(tint, "greenComponent");
+        const double b = msgDouble0(tint, "blueComponent");
+        const double a = msgDouble0(tint, "alphaComponent");
+        STD_INSIST(std::fabs(r - 46.0 / 255.0) < 1e-6);
+        STD_INSIST(std::fabs(g - 52.0 / 255.0) < 1e-6);
+        STD_INSIST(std::fabs(b - 64.0 / 255.0) < 1e-6);
+        STD_INSIST(std::fabs(a - 42.0 / 100.0) < 1e-6);
+
+        // The reload half (T7): the tint is re-read from the fresh snapshot
+        // on every pass, not written once at construction. Move the option
+        // and the pill must follow; a constant would stay at 0.42.
+        options.sidebarTabTint = 90;
+        publish(composer.configChangedListeners);
+        for (int turn = 0; turn < 200; ++turn) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+            id const again = msg0(pill, "tintColor");
+            if (std::fabs(msgDouble0(again, "alphaComponent") - 90.0 / 100.0) < 1e-6) {
+                break;
+            }
+        }
+        STD_INSIST(std::fabs(msgDouble0(msg0(pill, "tintColor"), "alphaComponent") - 90.0 / 100.0) < 1e-6);
+        // The colour is still bg, not fg, after the reload.
+        STD_INSIST(std::fabs(msgDouble0(msg0(pill, "tintColor"), "redComponent") - 46.0 / 255.0) < 1e-6);
+    }
+
+    // The always-running observer. It re-execs this binary on the main
+    // thread to run the probe above, and proves the child both ran it and
+    // passed - a filter that matched nothing would exit 0 with no "+" line.
+    STD_TEST(TheGlassPillTintIsTheThemeBackgroundAtTheOptionFraction) {
+        StringBuilder out;
+        const int rc = runProbeChild("ChromeGlassProbe::_GlassPillTintProbe", out);
+        const StringView text(out);
+        STD_INSIST(text.search(StringView(u8"+ ChromeGlassProbe::_GlassPillTintProbe")) != nullptr);
+        STD_INSIST(rc == 0);
     }
 }
 
