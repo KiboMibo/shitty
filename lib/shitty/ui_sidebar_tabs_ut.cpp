@@ -1071,6 +1071,11 @@ STD_TEST_SUITE(ChromeGlassProbe) {
         options.sidebarTabs = true;
         options.sidebarWidth = 200;
         options.backgroundOpacity = 60;
+        // The option asks for glass; whether the chrome floats a pill is
+        // decided by the live hierarchy, not by this field. The detection
+        // phase below takes the backdrop away while the option still says
+        // glass, and the pill must go with the backdrop.
+        options.backgroundBlur = BackdropMode::Glass;
         // Premises (F7): the tint is not the default 65, so a constant
         // 0.65 left in place of the option is distinguishable; and fg is
         // not bg, so a tint pulled from fg instead of bg is distinguishable.
@@ -1100,7 +1105,7 @@ STD_TEST_SUITE(ChromeGlassProbe) {
         char execute[] = "-e";
         char shell[] = "/bin/sh";
         char flag[] = "-c";
-        char script[] = "sleep 2";
+        char script[] = "sleep 30";
         char* argv[] = {program, execute, shell, flag, script, nullptr};
         const LaunchCommand command = buildLaunchCommand(5, argv, StringView(), false);
         composer.launch = &command;
@@ -1150,6 +1155,17 @@ STD_TEST_SUITE(ChromeGlassProbe) {
         STD_INSIST(std::fabs(b - 64.0 / 255.0) < 1e-6);
         STD_INSIST(std::fabs(a - 42.0 / 100.0) < 1e-6);
 
+        // T10 took the pill back to the fixed 6 pt corner (the capsule T9
+        // gave it on macOS 27 was rejected by the user beside Finder). The
+        // property is the request the chrome writes, read back off the live
+        // sheet - not the resolved configuration, which macOS 26 leaves 0.
+        STD_INSIST(std::fabs(msgDouble0(pill, "cornerRadius") - 6.0) < 1e-6);
+        // T5: Clear, not Regular - the pill floats over a backdrop that has
+        // already frosted the desktop. NSGlassEffectViewStyleClear is 1 in
+        // AppKit's NS_ENUM (Regular 0, Clear 1).
+        const long style = ((long(*)(id, SEL))objc_msgSend)(pill, sel_registerName("style"));
+        STD_INSIST(style == 1);
+
         // The reload half (T7): the tint is re-read from the fresh snapshot
         // on every pass, not written once at construction. Move the option
         // and the pill must follow; a constant would stay at 0.42.
@@ -1165,6 +1181,23 @@ STD_TEST_SUITE(ChromeGlassProbe) {
         STD_INSIST(std::fabs(msgDouble0(msg0(pill, "tintColor"), "alphaComponent") - 90.0 / 100.0) < 1e-6);
         // The colour is still bg, not fg, after the reload.
         STD_INSIST(std::fabs(msgDouble0(msg0(pill, "tintColor"), "redComponent") - 46.0 / 255.0) < 1e-6);
+
+        // Detection is asked of the live hierarchy, not of the option. Take
+        // the glass backdrop out of the frame view while -backgroundBlur
+        // still says glass, re-apply, and the pill must stand down: a chrome
+        // that re-derived "glass" from opts->backgroundBlur would keep a
+        // sheet floating over a backdrop that is no longer there.
+        STD_INSIST(options.backgroundBlur == BackdropMode::Glass);
+        msg0(backdrop, "removeFromSuperview");
+        STD_INSIST(findGlassSubview(frame, glassCls) == nil);
+        publish(composer.configChangedListeners);
+        for (int turn = 0; turn < 200; ++turn) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+            if (findGlassSubview(content, glassCls) == nil) {
+                break;
+            }
+        }
+        STD_INSIST(findGlassSubview(content, glassCls) == nil);
     }
 
     // The always-running observer. It re-execs this binary on the main
