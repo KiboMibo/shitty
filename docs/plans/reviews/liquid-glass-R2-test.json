@@ -1,0 +1,77 @@
+{
+  "skill": "coding-test",
+  "status": "PASS_WITH_FINDINGS",
+  "date": "2026-12-11",
+  "sha": "0653e7d5",
+  "branch": "test/R2-liquid-glass",
+  "scope": {
+    "source": "plan:docs/plans/2026-09-05-liquid-glass.md#R2-test",
+    "files": [
+      "ext/plt/platform_cocoa.mm",
+      "ext/plt/window.h",
+      "lib/shitty/application.cpp",
+      "lib/shitty/options.cpp",
+      "lib/shitty/test_mode.cpp"
+    ],
+    "note": "по борду проверяется текущее состояние master c80b66f6; дифф ветки — только тестовые файлы (79ac01bb, 0653e7d5)"
+  },
+  "tests": {
+    "added": 15,
+    "added_breakdown": { "plt_unit_tests": 9, "unit_tests": 3, "python": 3 },
+    "run_command": "SHITTY_PTY_TEST_HELPER=$PWD/.build/pty_test_helper .build/unit_tests < /dev/null; .build/ext/plt/plt_unit_tests < /dev/null; ./build -k test_suite test_suite_prod_parser",
+    "baseline": { "unit_ok": 1128, "plt_ok": 54, "suite_reds": 13 },
+    "final": { "unit_ok": 1131, "plt_ok": 63, "suite_reds": 13, "suite_reds_identical_by_name": true },
+    "return_codes": { "build": 0, "unit": 0, "plt": 0, "suite": 1, "branding_pt": 0, "branding_st_control": 1 },
+    "failing": [],
+    "flaky": [],
+    "exit_148_restarts_needed": 0
+  },
+  "coverage": {
+    "changed_lines_pct": null,
+    "threshold": 80,
+    "threshold_met": null,
+    "basis": "инструмент покрытия C++/ObjC в проекте не настроен; дифф ветки — только тесты (548 строк, 0 продакшна). Вместо процента — таблица критериев T3 с поимёнными наблюдателями в отчёте; непокрытое headless передано R2-qa"
+  },
+  "guards": {
+    "direct_run_rc0": ["border_pixels", "mouse_geometry", "pane_grid", "darwin_call", "vterm_boundary"],
+    "positive_probes_rc1": ["border_pixels", "mouse_geometry", "pane_grid", "darwin_call", "vterm_boundary"],
+    "probe_files": ["lib/shitty/render_reference.cpp", "lib/vterm/vterm.cpp"],
+    "reverted_clean": true,
+    "log": "/tmp/r2-guard-controls.log"
+  },
+  "findings": [
+    {
+      "severity": "note",
+      "id": "З-1",
+      "title": "Выход override cornerConfiguration (macOS 27) не наблюдается ни одним тестом: два мутанта выжили",
+      "file": "ext/plt/platform_cocoa.mm",
+      "line": 526,
+      "instances": ["ext/plt/platform_cocoa.mm:526 (P10: floor→0.0, OK: 63)", "ext/plt/platform_cocoa.mm:1919 (P11: invalidate удалён, OK: 63)"],
+      "impact": "на macOS 27 форму стекла определяет конфигурация; регрессия override молча меняет видимые углы, набор остаётся зелёным. Ассерт cornerConfiguration != nil вакуумный (AppKit синтезирует конфигурацию, CLAUDE.md T9). Код сегодня корректен — находка о защите, не о дефекте",
+      "suggestion": "публичного API чтения формы в SDK 27 нет (проверено по заголовкам); runtime-интроспекция возвращённого объекта либо визуальный пункт концентричности в R2-qa. Решение о цене — за командиром",
+      "test": "PlatformCocoaBackdrop::GlassCornersFollowTheWindowRadius, PlatformCocoaBackdrop::GlassTakesTheQuickCornerRadiusAtConstruction (остаются зелёными на P10/P11)"
+    }
+  ],
+  "sensitivity_check": {
+    "spot_check": {
+      "mutations_run": 17,
+      "killed": 15,
+      "survived": 2,
+      "survivors": ["P10-cornerConfiguration-floor", "P11-invalidateCornerConfiguration"],
+      "every_new_test_named_red_at_least_once": true,
+      "observers_green_before": true,
+      "logs": "/tmp/r2-mutations/"
+    },
+    "not_overspecified": { "checked": true, "green_after_fix": null, "note": "правок-гипотез нет: находка — дыра покрытия, не дефект кода" },
+    "mutation": { "run": false, "reason": "инструмент в проекте не настроен, ради прогона не ставился" },
+    "restoration": { "git_status_clean": true, "cas_binaries_identical_to_clean_build": true }
+  },
+  "handoff_to_r2_qa": [
+    "поведение стекла у неактивного окна (обязательный пункт плана)",
+    "реальный откат на macOS<26 (компиляция доказана R2-arch, выбираемость — мутацией P1)",
+    "пиксельные критерии: стекло под текстом, blur неотличим, концентричность углов на 27 (З-1)",
+    "цена кадра GPU — вне скоупа плана"
+  ],
+  "report_md": "docs/plans/reviews/liquid-glass-R2-test.md",
+  "next_action": "Волну 2 можно двигать дальше; З-1 (дыра наблюдения 27-й конфигурации углов) — решение командира: runtime-наблюдатель или пункт R2-qa. R2-qa не запускать одновременно с R3-qa."
+}
