@@ -2316,3 +2316,132 @@ STD_TEST_SUITE(ToggleQuickWindow) {
         rmdir(dir.cStr());
     }
 }
+
+// R2-test (liquid-glass wave 2, T3). The one place -backgroundBlur's three
+// modes cross from lib/shitty into the platform layer: platformBackdrop() in
+// application.cpp, feeding WindowOptions::backdrop at the createWindow call.
+// The headless backend does not record the backdrop it was handed, so the
+// bridge had no observer - a spy platform that forwards everything to headless
+// and captures the options is the seam. This watches the whole crossing:
+// command line -> Options::backgroundBlur -> platformBackdrop() -> the
+// WindowOptions a backend actually receives, not a copy of the mapping.
+namespace {
+    struct BackdropSpyPlatform final: plt::Platform {
+        plt::Platform* inner = nullptr;
+        plt::Backdrop backdrop = plt::Backdrop::None;
+        u16 opacity = 0;
+        int windows = 0;
+
+        void run() override { inner->run(); }
+        void stop() override { inner->stop(); }
+        plt::Poller* poller() override { return inner->poller(); }
+        plt::Scheduler* scheduler() override { return inner->scheduler(); }
+        plt::Window* createWindow(ObjPool& owner, const plt::WindowOptions& options) override {
+            backdrop = options.backdrop;
+            opacity = options.backgroundOpacity;
+            ++windows;
+            return inner->createWindow(owner, options);
+        }
+        plt::LoopWake* createLoopWake(ObjPool& owner, plt::TimerCallback& callback) override {
+            return inner->createLoopWake(owner, callback);
+        }
+    };
+
+    struct BackdropRun {
+        int result = -1;
+        int windows = 0;
+        plt::Backdrop backdrop = plt::Backdrop::None;
+        u16 opacity = 0;
+        bool fired = false;
+        bool timedOut = false;
+    };
+
+    // One production run with -backgroundBlur <mode> over a translucent
+    // window, capturing what the backend was asked for. Mirrors the
+    // HeadlessRun fixture: a real /bin/sh that reads one line and exits, so
+    // run() returns on its own rather than on the timeout.
+    BackdropRun runWithBackdrop(const char* mode) {
+        SavedSignals savedSignals;
+        keepMallocDebugOutOfTheChildren();
+        ObjPool* const pool = ObjPool::fromMemoryRaw();
+        Composer& composer = *pool->make<Composer>(pool);
+        plt::Platform* const headless = plt::createHeadlessPlatform(*pool);
+        BackdropSpyPlatform spy;
+        spy.inner = headless;
+        composer.platform = &spy;
+        auto* const poller = static_cast<plt::PollerLoop*>(spy.poller());
+        DriveApplication drive(composer);
+        StopOnTimeout timeout(spy);
+        poller->timeout(1, drive);
+        poller->timeout(5'000'000, timeout);
+
+        Application* const application = Application::create(composer);
+        char program[] = "application_ut";
+        char config[] = "-config";
+        char configPath[] = "/dev/null";
+        char geometry[] = "-geometry";
+        char geometryValue[] = "20x4";
+        char blurFlag[] = "-backgroundBlur";
+        char modeValue[16];
+        snprintf(modeValue, sizeof(modeValue), "%s", mode);
+        char opacityFlag[] = "-backgroundOpacity";
+        char opacityValue[] = "70";
+        char execute[] = "-e";
+        char shell[] = "/bin/sh";
+        char commandFlag[] = "-c";
+        char script[] = "IFS= read -r line; printf '\\033]2;orchestrated\\007seen:%s\\n' \"$line\"";
+        char* argv[] = {
+            program, config, configPath, geometry, geometryValue,
+            blurFlag, modeValue, opacityFlag, opacityValue,
+            execute, shell, commandFlag, script, nullptr,
+        };
+        const int result = application->run(13, argv);
+        poller->cancel(timeout);
+
+        BackdropRun out;
+        out.result = result;
+        out.windows = spy.windows;
+        out.backdrop = spy.backdrop;
+        out.opacity = spy.opacity;
+        out.fired = drive.fired;
+        out.timedOut = timeout.fired;
+        return out;
+    }
+}
+
+STD_TEST_SUITE(ApplicationBackdropBridge) {
+    // The premise (windows == 1, fired) is what keeps these from passing on a
+    // bridge that was never called: the spy's backdrop defaults to None, so
+    // without it OffCrossesAsNone would be green even if createWindow never
+    // ran. The three modes map to three different values, so a mapping stuck
+    // at any one constant fails the other two.
+    STD_TEST(OffCrossesAsNone) {
+        const BackdropRun run = runWithBackdrop("off");
+        STD_INSIST(run.result == 0);
+        STD_INSIST(run.fired);
+        STD_INSIST(!run.timedOut);
+        STD_INSIST(run.windows == 1);
+        STD_INSIST(run.opacity == 70);
+        STD_INSIST(run.backdrop == plt::Backdrop::None);
+    }
+
+    STD_TEST(BlurCrossesAsBlur) {
+        const BackdropRun run = runWithBackdrop("blur");
+        STD_INSIST(run.result == 0);
+        STD_INSIST(run.fired);
+        STD_INSIST(!run.timedOut);
+        STD_INSIST(run.windows == 1);
+        STD_INSIST(run.opacity == 70);
+        STD_INSIST(run.backdrop == plt::Backdrop::Blur);
+    }
+
+    STD_TEST(GlassCrossesAsGlass) {
+        const BackdropRun run = runWithBackdrop("glass");
+        STD_INSIST(run.result == 0);
+        STD_INSIST(run.fired);
+        STD_INSIST(!run.timedOut);
+        STD_INSIST(run.windows == 1);
+        STD_INSIST(run.opacity == 70);
+        STD_INSIST(run.backdrop == plt::Backdrop::Glass);
+    }
+}
