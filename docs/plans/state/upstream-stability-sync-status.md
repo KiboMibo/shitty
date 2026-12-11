@@ -17,7 +17,7 @@
 | интеграция | I1 | закрыта: сборки 0, `unit_tests OK: 1125` | `wave/upstream-stability-sync-w1` | да, четыре `--no-ff` merge |
 | 1-ревью | R1-sec/R1-qa/R1-test готовы и влиты | R1-test, R1-sec, R1-qa | закрыта | R1-sec `bb2c5fd7`, R1-qa `18ca8cfc`, R1-test `e0f26977` |
 | 1-fix | F1 не нужна: 0 блокирующих находок | — | закрыта | — |
-| финал | V1 | локальная верификация закрыта; PR/мерж ждут человека | `wave/upstream-stability-sync-w1` | `docs/reports/commander-upstream-stability-sync-2026-11-21.md` |
+| финал | V1 | **закрыта**: содержимое влито пользователем в `fork/master` (`33f1eb10`), release 21 и tap опубликованы | `wave/upstream-stability-sync-w1` | `docs/reports/commander-upstream-stability-sync-2026-11-21.md` |
 
 ## Задачи
 
@@ -31,7 +31,7 @@
 | R1-sec | Security review | готово, влит в волну `bb2c5fd7` | `sec/R1-upstream-stability-sync` | `docs/plans/reviews/upstream-stability-sync-R1-sec.md` | 0 блок / 0 важн / 0 зам / 0 сущ; зелёный |
 | R1-qa | Приёмка и Linux | готово, влит в волну `18ca8cfc` | `qa/R1-upstream-stability-sync` | `docs/plans/reviews/upstream-stability-sync-R1-qa.md` | 0 блок / 2 важн / 0 зам / 1 сущ; готово с замечаниями (QA-1 built-in help, QA-2 Linux CI gate) |
 | F1 | Исправления блокеров | не нужна: 0 блокирующих находок | — | — | ─ |
-| V1 | Общая верификация, PR, итоговый отчёт | DONE: push + CI зелёный; PR/merge ждут решения человека | `wave/upstream-stability-sync-w1` | `docs/reports/commander-upstream-stability-sync-2026-11-21.md` | 0 новых красных, CI `44921967183` зелёный на `278b8032` |
+| V1 | Общая верификация, PR, итоговый отчёт | **DONE полностью**: merge `33f1eb10` в `fork/master`, release 21, tap `62692bc` | `wave/upstream-stability-sync-w1` | `docs/reports/commander-upstream-stability-sync-2026-11-21.md` | 0 новых красных; CI `44936871197` и release `44947367788` зелёные |
 
 ## Решения командира
 
@@ -64,6 +64,10 @@ Linux-стенд `arch-mac` снова доступен: собрал `unit_test
 Дозапуск R1-qa завершился коммитом `5e3ddd02`: 0 блок / 2 важн / 0 зам / 1 сущ, вердикт «готово с замечаниями». R1-qa влит в волну как `18ca8cfc`; R1-test снова перезапущен после серверной ошибки 502 при первом дозапуске — это не дефект кода.
 
 Дозапуск R1-test завершился коммитом `4b84d01d`: 0 блок / 0 важн / 1 зам / 1 сущ, `PASS_WITH_FINDINGS`; полныйyset `OK: 1128` дважды, покрытие 45/56. R1-test влит как `e0f26977`. Проверочная волна закрыта без блокирующих находок; `F1` не создаётся. F1b в истории относится к более ранней работе и к этой волне отношения не имеет.
+
+## Возобновление 2026-12-11
+
+Пользователь попросил «доделать незаконченный план» из локального дерева, отстававшего на 98 коммитов. Сверка с git показала: план завершён ещё 2026-11-22 (merge `33f1eb10`, release 21, tap `62692bc`), но план нёс `[~]` у V1, а борд — строку «PR/мерж ждут человека». Расхождение документарное, не кодовое: diff `lib/`, `ext/`, `tst/`, `bin/` между wave-веткой и `fork/master` пуст. Локальный `master` синхронизирован fast-forward до `be08982b`, отметки V1 приведены к факту, два мёртвых worktree в `/tmp` подчищены (`git worktree prune`). Отложенная находка QA-1 (built-in help про `login`) взята в работу отдельной задачей по решению пользователя.
 
 ## Точки остановки и вопросы человеку
 
