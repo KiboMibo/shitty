@@ -176,6 +176,41 @@ class OptionTest(unittest.TestCase):
             self.assertIn(value, described["backgroundBlur"])
         self.assertIn("(default: glass)", described["backgroundBlur"])
 
+    def test_login_help_names_the_desktop_default_and_the_explicit_override(self):
+        # QA-1. The generic "(default: false)" tail used to be the whole
+        # story -login told, while a macOS desktop launch (Finder/Dock)
+        # has defaulted to a login shell since T3. The line must name
+        # all three facts: the ordinary hard default, the desktop
+        # default, and the explicit override that beats both.
+        result = run_startup_failure(extra_arguments=("-help",))
+        self.assertEqual(result.returncode, 0)
+
+        described = {
+            match.group(1).decode(): match.group(2).decode()
+            for match in re.finditer(rb"^  -(\S+) {2,}(.*)$", result.stdout, re.MULTILINE)
+        }
+
+        # The premise: the hard default itself did not change (Р4), so
+        # the tail is still printed and still false - the description
+        # is the only place the desktop correction can live. A witness
+        # from the other side of the tail mechanism keeps the regex
+        # honest: -config carries no default at all.
+        self.assertIn("login", described)
+        self.assertIn("config", described)
+        self.assertNotIn("(default:", described["config"])
+        self.assertIn("(default: false)", described["login"])
+
+        line = described["login"]
+        self.assertIn("Start shell as a login shell", line)
+        self.assertIn("hard default", line)
+        self.assertIn("ordinary shell launch", line)
+        self.assertIn("macOS desktop launch", line)
+        self.assertIn("Finder/Dock", line)
+        self.assertIn("defaults to true", line)
+        self.assertIn("-login/+login", line)
+        self.assertIn("config", line)
+        self.assertIn("always wins", line)
+
     def test_the_natural_editing_preset_is_on_by_default(self):
         # The one T8 default no other test here can see: harness.Shitty
         # pins it off for every suite, because it claims the Option and
