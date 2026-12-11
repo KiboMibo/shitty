@@ -563,7 +563,9 @@ Under `-backgroundBlur glass` the active tab sits on a pill of glass, and
 as `-backgroundOpacity`: `100` paints it the terminal background flat, `0`
 leaves it clear with the desktop straight through. The default `65` keeps the
 active title readable over both a dark and a light desktop. The other two
-backdrops draw no pill and ignore it.
+backdrops draw no pill and ignore it, and so does the layered window (the
+default, below), whose active tab is a flat highlight: `+layeredWindow` is
+what brings the pill back.
 
 With `-layeredWindow`, the default, the window is two layers: the terminal
 is a rounded panel `-panelGap` points clear of the window's edges, with
