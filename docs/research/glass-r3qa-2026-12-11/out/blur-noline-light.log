@@ -1,0 +1,19 @@
+R3QA probe scene=seam tag=blur-noline-light field=0.82 SDK26=1 SDK27=1
+SEAM scene field=0.82 backdrop=blur seam=0 tone=0
+SHOT blur-noline-light: key=1 active=1
+STACK: 12 on-screen windows, front to back; capture 980x641@374,238
+  [ 0] wid=50114   <redacted> <redacted>           28x28   @ 1702,1      misses-rect
+  [ 1] wid=50113   <redacted> <redacted>           28x28   @ 1702,1      misses-rect
+  [ 2] wid=50763   <redacted> <redacted>                                     1728x33   @    0,0      misses-rect
+  [ 3] wid=48796   <redacted> <redacted>                 1728x33   @    0,0      misses-rect
+  [ 4] wid=189     <redacted> <redacted>        1728x38   @    0,33     misses-rect
+  [ 5] wid=50807   <redacted> <redacted>                                         900x561  @  414,278    MINE
+  [ 6] wid=50806   <redacted> <redacted>                                        1728x1117 @    0,0      MINE
+  [ 7] wid=17771   <redacted> <redacted>                                        1728x32   @    0,33     below-backdrop
+  [ 8] wid=17764   <redacted> <redacted>   1728x1084 @    0,33     below-backdrop
+  [ 9] wid=17776   <redacted> <redacted>     1728x1117 @    0,0      below-backdrop
+  [10] wid=20080   <redacted> <redacted>               1728x1117 @    0,0      below-backdrop
+  [11] wid=3       <redacted> <redacted>      1728x1117 @    0,0      below-backdrop
+STACK: foreign-in-rect=0 -> SHOOT
+SHOT blur-noline-light: rc=0 requested 980x641 at 374,238 -> out/blur-noline-light.png
+DONE shots=1 refused=0

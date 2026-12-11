@@ -1,0 +1,270 @@
+{
+ "dark": {
+  "pill": [
+   {
+    "variant": "control-control",
+    "d_bytes": 0.0,
+    "d_Y": 0.0,
+    "pill_bytes": 46.15074588477485,
+    "pill_Y": 0.024580768634717795
+   },
+   {
+    "variant": "p0",
+    "d_bytes": 31.254243827176722,
+    "d_Y": 0.04538049727611025,
+    "pill_bytes": 77.40498971195157,
+    "pill_Y": 0.06996126591082805,
+    "pill_minus_strip_bytes": 31.143910256308473,
+    "pill_minus_term_bytes": 38.58704989714005,
+    "text_contrast_nominal": 6.052280588141049,
+    "text_contrast_pixels": 6.0573587762029915
+   },
+   {
+    "variant": "p65",
+    "d_bytes": 2.163528806582491,
+    "d_Y": 0.0018822008124640688,
+    "pill_bytes": 48.31427469135734,
+    "pill_Y": 0.026462969447181864,
+    "pill_minus_strip_bytes": 2.0531952357142416,
+    "pill_minus_term_bytes": 9.496334876545816,
+    "text_contrast_nominal": 9.495305325572733,
+    "text_contrast_pixels": 9.503272396075594
+   },
+   {
+    "variant": "p100",
+    "d_bytes": -13.286291152264212,
+    "d_Y": -0.011681673548666659,
+    "pill_bytes": 32.86445473251064,
+    "pill_Y": 0.012899095086051136,
+    "pill_minus_strip_bytes": -13.396624723132462,
+    "pill_minus_term_bytes": -5.953485082300887,
+    "text_contrast_nominal": 11.542920291741078,
+    "text_contrast_pixels": 11.552605421036029
+   }
+  ],
+  "tone": {
+   "tone": {
+    "strip_bytes": 46.2610794556431,
+    "term_bytes": 38.928150218979106,
+    "lift_contrast": 0.09808413397937032,
+    "lift_Y": 0.37015554141770046,
+    "lift_bytes": 0.18837086261265212
+   },
+   "notone": {
+    "strip_bytes": 38.927746122223404,
+    "term_bytes": 38.928150218979106,
+    "lift_contrast": 1.9866043530214483e-06,
+    "lift_Y": -7.497146778279173e-06,
+    "lift_bytes": -1.0380579437474502e-05
+   },
+   "differential": {
+    "control_control_bytes": 0.0,
+    "tone_minus_notone_bytes": 7.333333333419695,
+    "tone_minus_notone_Y": 0.006672351462914915
+   },
+   "glass_profile": {
+    "max_step": 7.35299145299215,
+    "seam_dip": -3.636467236467581,
+    "seam_cols": [
+     46.21,
+     46.29
+    ]
+   }
+  },
+  "seam": [
+   {
+    "backdrop": "blur",
+    "control_control_delta": 0.0,
+    "line_delta_bytes": 48.594444444445756,
+    "line_cols": [
+     101.32,
+     101.42
+    ],
+    "noline_cols": [
+     52.77,
+     52.78
+    ],
+    "seam_dip_with_line": -56.00968660968828,
+    "max_step_with_line": 63.62521367521557
+   },
+   {
+    "backdrop": "off",
+    "control_control_delta": 0.0,
+    "line_delta_bytes": 55.76688034188153,
+    "line_cols": [
+     101.32,
+     101.42
+    ],
+    "noline_cols": [
+     45.61,
+     45.6
+    ],
+    "seam_dip_with_line": -63.330056980058295,
+    "max_step_with_line": 71.07905982906122
+   }
+  ],
+  "titlebar": [
+   {
+    "variant": "tb-glass",
+    "strip_bytes": 69.60211309525471,
+    "body_bytes": 38.919656797928106,
+    "strip_minus_body_bytes": 30.682456297326603,
+    "strip_Y": 0.05640972620248026,
+    "body_Y": 0.018023453275136363,
+    "body_body_control": 0.0
+   },
+   {
+    "variant": "tb-tint",
+    "strip_bytes": 38.82705952380364,
+    "body_bytes": 37.80770687106955,
+    "strip_minus_body_bytes": 1.0193526527340921,
+    "strip_Y": 0.017575222287871315,
+    "body_Y": 0.017022081314439906,
+    "body_body_control": 0.0
+   }
+  ],
+  "layered": {
+   "surface_bytes": 41.32212195118971,
+   "panel_bytes": 43.42768000720768,
+   "gap_bytes": 37.9903240740727,
+   "flat_minus_surface_bytes": 27.471782369803954,
+   "flat_Y": 0.05297088563501678,
+   "surface_Y": 0.01965354848249673,
+   "flat_text_contrast_nominal": 7.050917708665708
+  }
+ },
+ "light": {
+  "pill": [
+   {
+    "variant": "control-control",
+    "d_bytes": 0.0,
+    "d_Y": 0.0,
+    "pill_bytes": 70.18551954734434,
+    "pill_Y": 0.05683491889888159
+   },
+   {
+    "variant": "p0",
+    "d_bytes": 34.273739711906885,
+    "d_Y": 0.07609859908240574,
+    "pill_bytes": 104.45925925925123,
+    "pill_Y": 0.13293351798128733,
+    "pill_minus_strip_bytes": 34.266753719503086,
+    "pill_minus_term_bytes": 40.603523148094844,
+    "text_contrast_nominal": 3.9688693959037042,
+    "text_contrast_pixels": 3.9721994902197504
+   },
+   {
+    "variant": "p65",
+    "d_bytes": -11.513914609069431,
+    "d_Y": -0.01764722574098381,
+    "pill_bytes": 58.67160493827491,
+    "pill_Y": 0.03918769315789778,
+    "pill_minus_strip_bytes": -11.52090060147323,
+    "pill_minus_term_bytes": -5.184131172881472,
+    "text_contrast_nominal": 8.140576522318524,
+    "text_contrast_pixels": 8.147406902686871
+   },
+   {
+    "variant": "p100",
+    "d_bytes": -35.86262860084376,
+    "d_Y": -0.04300444580768463,
+    "pill_bytes": 34.32289094650058,
+    "pill_Y": 0.013830473091196959,
+    "pill_minus_strip_bytes": -35.86961459324756,
+    "pill_minus_term_bytes": -29.532845164655804,
+    "text_contrast_nominal": 11.3744925556734,
+    "text_contrast_pixels": 11.384036365063212
+   }
+  ],
+  "tone": {
+   "tone": {
+    "strip_bytes": 70.1875593542459,
+    "term_bytes": 63.853835160873274,
+    "lift_contrast": 0.09938309314400318,
+    "lift_Y": 0.20480505593575082,
+    "lift_bytes": 0.09919097541150745
+   },
+   "notone": {
+    "strip_bytes": 63.859136593974334,
+    "term_bytes": 63.858899488357565,
+    "lift_contrast": 3.388960781025574e-05,
+    "lift_Y": 6.983699404528032e-05,
+    "lift_bytes": 3.71296121093323e-06
+   },
+   "differential": {
+    "control_control_bytes": 0.0,
+    "tone_minus_notone_bytes": 6.328422760271572,
+    "tone_minus_notone_Y": 0.009648436635395448
+   },
+   "glass_profile": {
+    "max_step": 6.372222222222511,
+    "seam_dip": -3.128490028490191,
+    "seam_cols": [
+     70.17,
+     70.23
+    ]
+   }
+  },
+  "seam": [
+   {
+    "backdrop": "blur",
+    "control_control_delta": 0.0,
+    "line_delta_bytes": 37.42243589743762,
+    "line_cols": [
+     101.32,
+     101.42
+    ],
+    "noline_cols": [
+     63.97,
+     63.93
+    ],
+    "seam_dip_with_line": -44.30477207977416,
+    "max_step_with_line": 51.427350427352685
+   },
+   {
+    "backdrop": "off",
+    "control_control_delta": 0.0,
+    "line_delta_bytes": -3.4341880341876987,
+    "line_cols": [
+     101.32,
+     101.42
+    ],
+    "noline_cols": [
+     104.85,
+     104.76
+    ],
+    "seam_dip_with_line": -1.6985754985760764,
+    "max_step_with_line": 7.042735042735785
+   }
+  ],
+  "titlebar": [
+   {
+    "variant": "tb-glass",
+    "strip_bytes": 103.26834523811686,
+    "body_bytes": 63.858899488357565,
+    "strip_minus_body_bytes": 39.4094457497593,
+    "strip_Y": 0.12991720392554174,
+    "body_Y": 0.04713779131113422,
+    "body_body_control": 0.0
+   },
+   {
+    "variant": "tb-tint",
+    "strip_bytes": 42.935547619026146,
+    "body_bytes": 49.99503545321087,
+    "strip_minus_body_bytes": -7.059487834184722,
+    "strip_Y": 0.020848258454717123,
+    "body_Y": 0.02876522843555608,
+    "body_body_control": 0.0
+   }
+  ],
+  "layered": {
+   "surface_bytes": 52.31584349604012,
+   "panel_bytes": 57.20259959797932,
+   "gap_bytes": 47.761759259260764,
+   "flat_minus_surface_bytes": 25.928189425784723,
+   "flat_Y": 0.06964931187119958,
+   "surface_Y": 0.030957202046208842,
+   "flat_text_contrast_nominal": 6.0680603143167255
+  }
+ }
+}

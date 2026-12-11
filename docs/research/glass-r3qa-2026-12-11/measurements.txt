@@ -1,0 +1,28 @@
+======== field dark ========
+pill (differential vs control without pill; row 1 must be 0):
+  variant              d B  pill B pill-strip text nom  text px
+  control-control     0.00   46.15   (zero control)
+  p0                 31.25   77.40      31.14     6.05     6.06
+  p65                 2.16   48.31       2.05     9.50     9.50
+  p100              -13.29   32.86     -13.40    11.54    11.55
+tone: lift c 9.8% (control 0.0%), lift Y 37.0%, lift b 18.8%, differential 7.33 B (zero control 0.00)
+glass profile: max step 7.35 B, seam dip -3.64 B
+seam blur: zero control 0.00, line delta 48.59 B, dip -56.01, max step 63.63
+seam off: zero control 0.00, line delta 55.77 B, dip -63.33, max step 71.08
+titlebar tb-glass: strip 69.60 B, body 38.92 B, step 30.68 B
+titlebar tb-tint: strip 38.83 B, body 37.81 B, step 1.02 B
+layered: surface 41.32 B, panel 43.43 B, gap 37.99 B, flat selection +27.47 B, flat text contrast 7.05
+======== field light ========
+pill (differential vs control without pill; row 1 must be 0):
+  variant              d B  pill B pill-strip text nom  text px
+  control-control     0.00   70.19   (zero control)
+  p0                 34.27  104.46      34.27     3.97     3.97
+  p65               -11.51   58.67     -11.52     8.14     8.15
+  p100              -35.86   34.32     -35.87    11.37    11.38
+tone: lift c 9.9% (control 0.0%), lift Y 20.5%, lift b 9.9%, differential 6.33 B (zero control 0.00)
+glass profile: max step 6.37 B, seam dip -3.13 B
+seam blur: zero control 0.00, line delta 37.42 B, dip -44.30, max step 51.43
+seam off: zero control 0.00, line delta -3.43 B, dip -1.70, max step 7.04
+titlebar tb-glass: strip 103.27 B, body 63.86 B, step 39.41 B
+titlebar tb-tint: strip 42.94 B, body 50.00 B, step -7.06 B
+layered: surface 52.32 B, panel 57.20 B, gap 47.76 B, flat selection +25.93 B, flat text contrast 6.07

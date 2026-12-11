@@ -1,0 +1,78 @@
+out/blur-line-dark.log:SEAM scene field=0.10 backdrop=blur seam=1 tone=0
+out/blur-line-dark.log:DONE shots=1 refused=0
+out/blur-line-light.log:SEAM scene field=0.82 backdrop=blur seam=1 tone=0
+out/blur-line-light.log:DONE shots=1 refused=0
+out/blur-noline-dark.log:SEAM scene field=0.10 backdrop=blur seam=0 tone=0
+out/blur-noline-dark.log:DONE shots=1 refused=0
+out/blur-noline-light.log:SEAM scene field=0.82 backdrop=blur seam=0 tone=0
+out/blur-noline-light.log:DONE shots=1 refused=0
+out/ctl-dark.log:PILL scene field=0.10 tint=65 havePill=0 tone=1 backdrop=R3QAGlassBackdrop
+out/ctl-dark.log:RADII window backdrop                        effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/ctl-dark.log:PILL absent (control frame)
+out/ctl-dark.log:DONE shots=1 refused=0
+out/ctl-light.log:PILL scene field=0.82 tint=65 havePill=0 tone=1 backdrop=R3QAGlassBackdrop
+out/ctl-light.log:RADII window backdrop                        effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/ctl-light.log:PILL absent (control frame)
+out/ctl-light.log:DONE shots=1 refused=0
+out/lay-dark.log:LAYERED scene field=0.10 panel=672x544@220,8 surface=up panelGlass=NSGlassEffectView
+out/lay-dark.log:LAYERED glass-in-content=0 (want 0: the pill lives only on the non-layered path)
+out/lay-dark.log:DONE shots=1 refused=0
+out/lay-light.log:LAYERED scene field=0.82 panel=672x544@220,8 surface=up panelGlass=NSGlassEffectView
+out/lay-light.log:LAYERED glass-in-content=0 (want 0: the pill lives only on the non-layered path)
+out/lay-light.log:DONE shots=1 refused=0
+out/notone-dark.log:PILL scene field=0.10 tint=65 havePill=0 tone=0 backdrop=R3QAGlassBackdrop
+out/notone-dark.log:RADII window backdrop                        effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/notone-dark.log:PILL absent (control frame)
+out/notone-dark.log:DONE shots=1 refused=0
+out/notone-light.log:PILL scene field=0.82 tint=65 havePill=0 tone=0 backdrop=R3QAGlassBackdrop
+out/notone-light.log:RADII window backdrop                        effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/notone-light.log:PILL absent (control frame)
+out/notone-light.log:DONE shots=1 refused=0
+out/off-line-dark.log:SEAM scene field=0.10 backdrop=off seam=1 tone=0
+out/off-line-dark.log:DONE shots=1 refused=0
+out/off-line-light.log:SEAM scene field=0.82 backdrop=off seam=1 tone=0
+out/off-line-light.log:DONE shots=1 refused=0
+out/off-noline-dark.log:SEAM scene field=0.10 backdrop=off seam=0 tone=0
+out/off-noline-dark.log:DONE shots=1 refused=0
+out/off-noline-light.log:SEAM scene field=0.82 backdrop=off seam=0 tone=0
+out/off-noline-light.log:DONE shots=1 refused=0
+out/p0-dark.log:PILL scene field=0.10 tint=0 havePill=1 tone=1 backdrop=R3QAGlassBackdrop
+out/p0-dark.log:RADII window backdrop                        effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/p0-dark.log:PILL class=NSGlassEffectView style=1 (Clear=1) cornerRadius=6.0 tint=(0.1176,0.1176,0.1804,0.0000) asked=0.00
+out/p0-dark.log:RADII pill effective                         effective=tl=6.00 tr=6.00 bl=6.00 br=6.00
+out/p0-dark.log:DONE shots=1 refused=0
+out/p0-light.log:PILL scene field=0.82 tint=0 havePill=1 tone=1 backdrop=R3QAGlassBackdrop
+out/p0-light.log:RADII window backdrop                        effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/p0-light.log:PILL class=NSGlassEffectView style=1 (Clear=1) cornerRadius=6.0 tint=(0.1176,0.1176,0.1804,0.0000) asked=0.00
+out/p0-light.log:RADII pill effective                         effective=tl=6.00 tr=6.00 bl=6.00 br=6.00
+out/p0-light.log:DONE shots=1 refused=0
+out/p100-dark.log:PILL scene field=0.10 tint=100 havePill=1 tone=1 backdrop=R3QAGlassBackdrop
+out/p100-dark.log:RADII window backdrop                        effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/p100-dark.log:PILL class=NSGlassEffectView style=1 (Clear=1) cornerRadius=6.0 tint=(0.1176,0.1176,0.1804,1.0000) asked=1.00
+out/p100-dark.log:RADII pill effective                         effective=tl=6.00 tr=6.00 bl=6.00 br=6.00
+out/p100-dark.log:DONE shots=1 refused=0
+out/p100-light.log:PILL scene field=0.82 tint=100 havePill=1 tone=1 backdrop=R3QAGlassBackdrop
+out/p100-light.log:RADII window backdrop                        effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/p100-light.log:PILL class=NSGlassEffectView style=1 (Clear=1) cornerRadius=6.0 tint=(0.1176,0.1176,0.1804,1.0000) asked=1.00
+out/p100-light.log:RADII pill effective                         effective=tl=6.00 tr=6.00 bl=6.00 br=6.00
+out/p100-light.log:DONE shots=1 refused=0
+out/p65-dark.log:PILL scene field=0.10 tint=65 havePill=1 tone=1 backdrop=R3QAGlassBackdrop
+out/p65-dark.log:RADII window backdrop                        effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/p65-dark.log:PILL class=NSGlassEffectView style=1 (Clear=1) cornerRadius=6.0 tint=(0.1176,0.1176,0.1804,0.6500) asked=0.65
+out/p65-dark.log:RADII pill effective                         effective=tl=6.00 tr=6.00 bl=6.00 br=6.00
+out/p65-dark.log:DONE shots=1 refused=0
+out/p65-light.log:PILL scene field=0.82 tint=65 havePill=1 tone=1 backdrop=R3QAGlassBackdrop
+out/p65-light.log:RADII window backdrop                        effective=tl=12.00 tr=12.00 bl=12.00 br=12.00
+out/p65-light.log:PILL class=NSGlassEffectView style=1 (Clear=1) cornerRadius=6.0 tint=(0.1176,0.1176,0.1804,0.6500) asked=0.65
+out/p65-light.log:RADII pill effective                         effective=tl=6.00 tr=6.00 bl=6.00 br=6.00
+out/p65-light.log:DONE shots=1 refused=0
+out/tb-glass-dark.log:TITLEBAR scene field=0.10 backdrop=glass strip=glass titlebarH=32.0
+out/tb-glass-dark.log:RADII titlebar strip                         effective=tl=16.00 tr=16.00 bl=0.00 br=0.00
+out/tb-glass-dark.log:DONE shots=1 refused=0
+out/tb-glass-light.log:TITLEBAR scene field=0.82 backdrop=glass strip=glass titlebarH=32.0
+out/tb-glass-light.log:RADII titlebar strip                         effective=tl=16.00 tr=16.00 bl=0.00 br=0.00
+out/tb-glass-light.log:DONE shots=1 refused=0
+out/tb-tint-dark.log:TITLEBAR scene field=0.10 backdrop=blur strip=tint titlebarH=32.0
+out/tb-tint-dark.log:DONE shots=1 refused=0
+out/tb-tint-light.log:TITLEBAR scene field=0.82 backdrop=blur strip=tint titlebarH=32.0
+out/tb-tint-light.log:DONE shots=1 refused=0
