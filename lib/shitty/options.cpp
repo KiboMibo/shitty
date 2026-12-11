@@ -107,7 +107,7 @@ namespace {
         {"listres", OptionKind::NoArg, "true", "false", "Print advanced option listing and quit", true},
         {"listColorSchemes", OptionKind::NoArg, "true", "false", "Print terminal color scheme names and quit", true},
         {"printConfig", OptionKind::NoArg, "true", "false", "Print a config file carrying every option at its default, and quit; redirect it into the config path to start from the shipped configuration", true},
-        {"login", OptionKind::NoArg, "true", "false", "Start shell as a login shell"},
+        {"login", OptionKind::NoArg, "true", "false", "Start shell as a login shell; false is the hard default of an ordinary shell launch, a macOS desktop launch (Finder/Dock) defaults to true, and explicit -login/+login or config always wins"},
         {"maximized", OptionKind::NoArg, "true", "false", "Start with the window maximized"},
         {"naturalEditing", OptionKind::NoArg, "true", "true", "Bind the macOS natural text editing chords"},
         {"promptEditor", OptionKind::NoArg, "true", "true", "Edit the command line at a shell prompt like a text field: click to place the cursor, select and delete, Cmd+A to select the command; needs the shell integration"},
