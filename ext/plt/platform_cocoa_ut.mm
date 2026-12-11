@@ -303,7 +303,7 @@ STD_TEST_SUITE(PlatformCocoaKey) {
 // that premise rather than trusting it, so a threaded run fails loudly here
 // instead of crashing inside AppKit.
 namespace {
-    plt::WindowOptions backdropOptions(plt::Backdrop backdrop, u16 opacity) {
+    plt::WindowOptions backdropOptions(plt::Backdrop backdrop, u16 opacity, u16 quickCornerRadius = 0) {
         plt::WindowOptions options;
         options.width = 200;
         options.height = 120;
@@ -311,6 +311,7 @@ namespace {
         options.quick = true;
         options.backgroundOpacity = opacity;
         options.backdrop = backdrop;
+        options.quickCornerRadius = quickCornerRadius;
         return options;
     }
 
@@ -542,6 +543,31 @@ STD_TEST_SUITE(PlatformCocoaBackdrop) {
         blurWindow.requestCornerRadius(12);
         STD_INSIST(frameBackdrop(blurNs) != nil);
         STD_INSIST(contentIsPltView(blurNs));
+    }
+
+    // The construction-time call site: a quick window rounds its glass from
+    // WindowOptions::quickCornerRadius without anyone calling the live toggle.
+    // The test above drives requestCornerRadius() directly, which would still
+    // pass if the constructor's own call were dropped - this pins that one.
+    STD_TEST(GlassTakesTheQuickCornerRadiusAtConstruction) {
+        STD_INSIST(pthread_main_np() != 0);
+        auto pool = ObjPool::fromMemory();
+        Platform* const platform = createCocoaPlatform(*pool);
+        Window& window = *platform->createWindow(*pool, backdropOptions(Backdrop::Glass, 70, 14));
+        NSWindow* const ns = nativeCocoaWindow(window);
+        NSView* const backdrop = frameBackdrop(ns);
+        STD_INSIST(backdrop != nil);
+#if PLT_TEST_SDK_MACOS_26
+        if (@available(macOS 26.0, *)) {
+            STD_INSIST([backdrop isKindOfClass:NSClassFromString(@"PltGlassView")]);
+            STD_INSIST(((NSGlassEffectView*)backdrop).cornerRadius == 14.0);
+#if PLT_TEST_SDK_MACOS_27
+            if (@available(macOS 27.0, *)) {
+                STD_INSIST(glassConcentricFloor(backdrop) == 14.0);
+            }
+#endif
+        }
+#endif
     }
 
     // The backdrop stretches with the window: the autoresizing mask is not
