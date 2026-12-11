@@ -1,0 +1,80 @@
+{
+  "skill": "coding-test",
+  "status": "PASS",
+  "date": "2026-12-11",
+  "sha": "43de0451",
+  "branch": "test/R3-liquid-glass",
+  "base": "c80b66f6",
+  "findings_line": "Находок: 0 блок / 0 важн / 0 зам / 0 сущ",
+  "scope": {
+    "source": "plan:docs/plans/2026-09-05-liquid-glass.md#R3-test",
+    "files": ["lib/shitty/ui_sidebar_tabs.mm"],
+    "test_files": ["lib/shitty/ui_sidebar_tabs_ut.cpp"],
+    "note": "дозавершение после лимита ходов первого агента; коммит 93707a19 не переделывался"
+  },
+  "tests": {
+    "added": 1,
+    "added_note": "наблюдатель TheGlassPillTintIsTheThemeBackgroundAtTheOptionFraction заведён в 93707a19; 43de0451 расширяет его пробник (детект из иерархии, cornerRadius 6, style Clear) — новых имён тестов нет, +34 строки",
+    "run_command": "SHITTY_PTY_TEST_HELPER=$PWD/.build/pty_test_helper .build/unit_tests < /dev/null",
+    "baseline": { "passed": 1128, "failed": 0, "source": "/tmp/lg-baseline-2026-12-11/ на c80b66f6" },
+    "final": { "passed": 1129, "failed": 0, "mute": 1, "exit": 0 },
+    "plt": { "passed": 54, "failed": 0, "exit": 0 },
+    "python_suite": {
+      "mode": "./build -k test_suite test_suite_prod_parser",
+      "exit": 1,
+      "reds_named_equal_to_baseline": true,
+      "reds_count": 13,
+      "baseline_reds": "/tmp/lg-baseline-2026-12-11/reds.txt"
+    },
+    "branding": { "pt_rc": 0, "st_rc": 1 },
+    "guards_direct": {
+      "border_pixels": 0,
+      "mouse_geometry": 0,
+      "pane_grid": 0,
+      "darwin_call": 0,
+      "vterm_boundary": 0,
+      "probe_each_rc": 1
+    },
+    "failing": [],
+    "flaky": [],
+    "stability": "ChromeGlassProbe зелёный 3 прогона подряд; полный unit_tests — 2 прогона OK: 1129; 148 не встретился"
+  },
+  "coverage": {
+    "changed_lines_pct": null,
+    "threshold": 80,
+    "threshold_met": null,
+    "notes": "coverage-инструмент для .mm в проекте не настроен; чувствительность доказана шестью поимёнными мутациями (конвенция плана, см. R1-test). Продакшн-код этим ревью не менялся — изменённых продакшн-строк нет."
+  },
+  "mutations": [
+    { "id": "M-A", "mutation": "тинт-альфа /255 вместо /100", "test": "ChromeGlassProbe::_GlassPillTintProbe (alpha)", "detected": true, "reverted": true, "evidence": "/tmp/r3-mutA.log", "by": "первый агент, 93707a19" },
+    { "id": "M-B", "mutation": "fg вместо bg в тинте", "test": "ChromeGlassProbe::_GlassPillTintProbe (red)", "detected": true, "reverted": true, "evidence": "/tmp/r3-mutB.log", "by": "первый агент, 93707a19" },
+    { "id": "M-C", "mutation": "константа 0.65 вместо опции", "test": "ChromeGlassProbe::_GlassPillTintProbe (alpha)", "detected": true, "reverted": true, "evidence": "/tmp/r3-mutC.log", "by": "первый агент, 93707a19" },
+    { "id": "M-D", "mutation": "applyPill: условие из opts->backgroundBlur вместо windowBackdropIsGlass(content.window) (ui_sidebar_tabs.mm:1150)", "test": "ChromeGlassProbe::_GlassPillTintProbe (детект, ut.cpp:1200) + наблюдатель", "detected": true, "reverted": true, "evidence": "/tmp/r3b-mut-inner.log, /tmp/r3b-mut-outer.log", "by": "этот агент" },
+    { "id": "M-R", "mutation": "cornerRadius 25.5 вместо sidebarPillRadius=6 (ui_sidebar_tabs.mm:1177)", "test": "ChromeGlassProbe::_GlassPillTintProbe (cornerRadius, ut.cpp:1162)", "detected": true, "reverted": true, "evidence": "/tmp/r3b-mutR.log", "by": "этот агент" },
+    { "id": "M-S", "mutation": "style Regular вместо Clear (ui_sidebar_tabs.mm:1163)", "test": "ChromeGlassProbe::_GlassPillTintProbe (style, ut.cpp:1167)", "detected": true, "reverted": true, "evidence": "/tmp/r3b-mutS.log", "by": "этот агент" }
+  ],
+  "findings": [],
+  "sensitivity_check": {
+    "spot_check": { "tests_checked": 6, "detected_defect": 6 },
+    "not_overspecified": { "checked": false, "reason": "падающих тестов на коде волны нет, гипотезы об исправлении нет" },
+    "mutation": { "run": false, "reason": "инструмент в проекте не настроен; точечные мутации выполнены" },
+    "production_restored": "git diff по lib/shitty/ui_sidebar_tabs.mm пуст; git diff c80b66f6..HEAD --stat — только ui_sidebar_tabs_ut.cpp (+293)"
+  },
+  "handoff_to_R3_qa": [
+    "контраст текста на пилюле на двух полях, разнесённых по яркости (WCAG >= 4.5, метод T6)",
+    "шов сайдбар-терминал, 1px линия, ступень на шве (числа T5)",
+    "ховер A7 глазами, cmd+b без артефактов на стекле",
+    "две тронутые T4 цветовые строки поимённо: фон сайдбара (ui_sidebar_tabs.mm), тинт титульной полосы (ui_csd_tabs.mm); третья (render_reference.cpp) не тронута",
+    "неактивное окно (отложенное п.2), если берёт на себя R3-qa",
+    "снимки по правилу CLAUDE.md: подложка на уровне 0, весь экранный стек к каждому снимку"
+  ],
+  "uncovered": [
+    "строка дампа sidebar_tab_tint= (test_mode.cpp:2602) — наблюдателя нет; вторая половина отложенного п.7 остаётся открытой (первая — тинт — закрыта)",
+    "тинт титульной полосы ui_csd_tabs.mm — только глазами (R3-qa)",
+    "ветка тихого отката пробника (нет стекла) локально не исполняется — сработает на старших macOS/CI",
+    "Linux glass (отложенное п.1) — вне macOS-ревью",
+    "tst/test_chrome_glass.py не заводился: тинт за главной очередью AppKit, питоновскому набору недоступен"
+  ],
+  "report_md": "docs/plans/reviews/liquid-glass-R3-test.md",
+  "next_action": "Волну 3 по тестовой части принять; запустить R3-qa (визуальное, не одновременно с другими GUI-пробниками). Мерж ветки — в финале вместе с волнами, как объявлено бордом."
+}
