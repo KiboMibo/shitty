@@ -587,3 +587,7 @@ PR #1, **все проверки зелёные** — четыре шарда Da
 **Эталон:** снимается командиром на `c80b66f6` в `/tmp/lg-baseline-2026-12-11/` (build, unit_tests, plt, набор режимом `./build -k test_suite test_suite_prod_parser`, красные поимённо в `reds.txt`). Проверяющие сверяют поимённо тем же режимом; если эталон не поспел — снимают свой на базовом коммите до правок.
 
 **Владение файлами:** QA-1 — `options.cpp`, `options_ut.cpp`, `tst/test_options.py` (+оба конфига, если сторож чётности потребует); R2-test — `platform_cocoa_ut.mm`, `application_ut.cpp`, новый `tst/test_glass_backdrop.py`; R3-test — `ui_sidebar_tabs_ut.cpp`, `ui_csd_tabs_ut.cpp`, новый `tst/test_chrome_glass.py`. `tst/harness.py` не правит никто.
+
+### `QA-1` принята (2026-12-11)
+
+Ветка `fix/QA1-login-help` от `c80b66f6`, коммиты `311dd612` (наблюдатель), `be9c6656` (текст), `348f58d0` (отчёт `docs/reports/QA1-login-help-2026-12-11.md`). Дифф проверен командиром: ровно одна строка `helpDescr` в `options.cpp` + тест `test_login_help_names_the_desktop_default_and_the_explicit_override` с премиссой (хвост `(default: false)` у login есть, у `-config` нет) + отчёт. `hardDefault`, разбор и инициализаторы не тронуты (Р4). Исполнитель: `OK: 1128`, `plt OK: 54`, набор поимённо равен эталону (13 красных), `test_config` 34/34, брендирование в обе стороны. Мутация «убрать desktop-клаузу» краснит названный тест. Мерж — в финале, вместе с волнами; Linux-гейт QA-2 закрывается CI после пуша.
