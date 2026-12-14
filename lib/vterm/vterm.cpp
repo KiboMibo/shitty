@@ -1572,7 +1572,8 @@ u16 VtermInput::kittyModifiers(u16 modifiers) const {
 }
 
 bool VtermInput::paste(bool primary) {
-    if (terminal->pasteMimeNotificationsMode) {
+    // After a MIME notification the client needs permission to read the clipboard.
+    if (terminal->pasteMimeNotificationsMode && terminal->config().allowOsc52Read) {
         return terminal->pasteMimeNotification(primary);
     }
     VtHost& host = terminal->host;

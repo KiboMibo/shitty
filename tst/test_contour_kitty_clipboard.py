@@ -154,7 +154,11 @@ class ContourKittyClipboardTest(unittest.TestCase):
             self.assertEqual(terminal.read_input(), b"\x1b[?5522;2$y")
 
     def test_mode_5522_turns_paste_into_a_mime_notification(self):
-        with Shitty(columns=8, rows=2) as terminal:
+        with Shitty(
+            columns=8,
+            rows=2,
+            extra_arguments=("-allowOsc52Read", "true"),
+        ) as terminal:
             terminal.set_system_clipboard(b"not pasted directly")
             terminal.write(b"\x1b[?5522h")
             self.assertTrue(terminal.paste_clipboard())
@@ -162,6 +166,50 @@ class ContourKittyClipboardTest(unittest.TestCase):
             self.assertEqual([entry[0]["status"] for entry in replies], ["OK", "DATA", "DONE"])
             self.assertEqual(base64.b64decode(replies[1][0]["mime"]), b".")
             self.assertIn(b"text/plain", replies[1][1].split())
+
+            terminal.write(packet(b"type=read", b"text/plain"))
+            replies = parse_packets(terminal.read_input())
+            self.assertEqual([entry[0]["status"] for entry in replies], ["OK", "DATA", "DONE"])
+            self.assertEqual(replies[1][1], b"not pasted directly")
+
+    def test_paste_without_mode_5522_delivers_text_despite_read_permission(self):
+        # The permission alone must not turn a paste into a MIME
+        # notification: an application that never enabled mode 5522
+        # expects the text.
+        with Shitty(
+            columns=8,
+            rows=2,
+            extra_arguments=("-allowOsc52Read", "true"),
+        ) as terminal:
+            terminal.set_system_clipboard(b"pasted text")
+            self.assertTrue(terminal.paste_clipboard())
+            self.assertEqual(terminal.read_input(), b"pasted text")
+
+    def test_mode_5522_pastes_text_without_granting_clipboard_reads(self):
+        clipboard = "привет Ω".encode()
+        selection = b"selection"
+        for primary in (False, True):
+            for bracketed in (False, True):
+                with self.subTest(primary=primary, bracketed=bracketed):
+                    with Shitty(columns=8, rows=2) as terminal:
+                        terminal.set_system_clipboard(clipboard)
+                        terminal.set_primary_selection(selection)
+                        terminal.write(b"\x1b[?5522h")
+                        if bracketed:
+                            terminal.write(b"\x1b[?2004h")
+
+                        self.assertTrue(terminal.paste_clipboard(primary=primary))
+                        expected = selection if primary else clipboard
+                        if bracketed:
+                            expected = b"\x1b[200~" + expected + b"\x1b[201~"
+                        self.assertEqual(terminal.read_input(), expected)
+
+                        request = b"type=read:loc=primary" if primary else b"type=read"
+                        terminal.write(packet(request, b"text/plain"))
+                        self.assertEqual(
+                            parse_packets(terminal.read_input()),
+                            [({"type": "read", "status": "EPERM"}, None)],
+                        )
 
     def test_write_transmission_reaches_clipboard(self):
         with Shitty(columns=8, rows=2) as terminal:
