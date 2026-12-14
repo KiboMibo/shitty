@@ -1826,6 +1826,8 @@ STD_TEST_SUITE(VtermHeadless) {
             u8"\xc2Z \xe2Z \xe2\x82Z \xf0Z \xf0\x90Z \xf0\x90\x8fZ\r\n"
             // Combining, wide and joined clusters against garbage.
             u8"e\xcc\x81 \xe4\xbd\xa0 \xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb \x80\xcc\x81 Z\r\n"
+            // Indic conjunct, ASCII + VS16, watch + VS15, and a spacing mark.
+            u8"\xe0\xa4\x95\xe0\xa5\x8d\xe0\xa4\xb7 #\xef\xb8\x8f \xe2\x8c\x9a\xef\xb8\x8e \xe0\xa4\x95\xe0\xa4\xbe Z\r\n"
             // Controls inside a pending sequence are transparent to the
             // streaming decoder: the sequence completes around them.
             u8"\xe2\x07\x82\xac \xc3\x07\xa9 \xe2\x82\x07\xac \xf0\x9f\x00\x92\xbb \xe2\x7f\x82\xac Z\r\n";
