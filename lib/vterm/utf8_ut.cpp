@@ -79,6 +79,42 @@ STD_TEST_SUITE(Utf8) {
         STD_INSIST(Utf8Decoder::decodeOne(stray, sizeof(stray), codepoint) == 0);
     }
 
+    STD_TEST(DecodeRunResumesAtScalarBoundaryAfterCapacityLimit) {
+        const u8 input[] = {'~', 0xc2, 0x80, 0xe0, 0xa0, 0x80, 0xed, 0x9f, 0xbf,
+                            0xf0, 0x90, 0x80, 0x80, 0xf4, 0x8f, 0xbf, 0xbf, 'Z'};
+        u32 output[4];
+        size_t consumed = 0;
+        STD_INSIST(Utf8Decoder::decodeRun(input, sizeof(input), output, 4, consumed) == 4);
+        STD_INSIST(consumed == 9);
+        STD_INSIST(output[0] == '~' && output[1] == 0x80 && output[2] == 0x800 && output[3] == 0xd7ff);
+
+        const size_t offset = consumed;
+        STD_INSIST(Utf8Decoder::decodeRun(input + offset, sizeof(input) - offset, output, 4, consumed) == 3);
+        STD_INSIST(consumed == sizeof(input) - offset);
+        STD_INSIST(output[0] == 0x10000 && output[1] == 0x10ffff && output[2] == 'Z');
+    }
+
+    STD_TEST(DecodeRunLeavesControlsAndMalformedSequencesUnconsumed) {
+        // Leave four bytes at each stop so even short sequences take the bulk path.
+        const u8 inputs[][5] = {
+            {'A', 0x1f, 'x', 'y', 'z'},
+            {'A', 0x7f, 'x', 'y', 'z'},
+            {'A', 0xc2, 'x', 'y', 'z'},
+            {'A', 0xe0, 0x9f, 0xbf, 'z'},
+            {'A', 0xed, 0xa0, 0x80, 'z'},
+            {'A', 0xe1, 0x80, 'y', 'z'},
+            {'A', 0xf0, 0x8f, 0xbf, 0xbf},
+            {'A', 0xf4, 0x90, 0x80, 0x80},
+            {'A', 0xf1, 0x80, 0x80, 'z'},
+        };
+        for (const auto& input : inputs) {
+            u32 output[2];
+            size_t consumed = 0;
+            STD_INSIST(Utf8Decoder::decodeRun(input, sizeof(input), output, 2, consumed) == 1);
+            STD_INSIST(consumed == 1 && output[0] == 'A');
+        }
+    }
+
     STD_TEST(DecoderRejectsOverlongSurrogateAndOutOfRangeSequences) {
         Utf8Decoder decoder;
 

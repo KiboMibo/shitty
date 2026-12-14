@@ -27,6 +27,16 @@ STD_TEST_SUITE(Grapheme) {
         STD_INSIST(breaker.breakBefore('b'));
     }
 
+    STD_TEST(JoinsIndicConsonantsOnlyAcrossALinker) {
+        GraphemeBreaker breaker;
+
+        STD_INSIST(breaker.breakBefore(0x0915));
+        STD_INSIST(!breaker.breakBefore(0x094d));
+        STD_INSIST(!breaker.breakBefore(0x0937));
+        STD_INSIST(breaker.breakBefore(0x0915));
+        STD_INSIST(breaker.breakBefore('x'));
+    }
+
     STD_TEST(KeepsEmojiZwjSequenceTogether) {
         GraphemeBreaker breaker;
 
