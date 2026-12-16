@@ -11,6 +11,10 @@
 
 #include <stddef.h>
 
+namespace stl {
+    class StringBuilder;
+}
+
 enum class TomlType : u8 {
     String,
     Integer,
@@ -43,6 +47,23 @@ struct TomlSink {
     virtual void tomlError(size_t line, stl::StringView message) = 0;
 };
 
+#if defined(__APPLE__)
+// Supply the decoded root key. On success the offsets refer to the original
+// bytes, including any BOM. Only splice [valueBegin, valueEnd) if found and
+// not in conflict. insertAt precedes the first table or is the end of input.
+struct TomlAssignment {
+    stl::StringView key;
+    size_t lineBegin = 0, valueBegin = 0, valueEnd = 0, insertAt = 0, lineNumber = 0;
+    bool found = false, conflict = false, commented = false;
+};
+#endif
+
 // Parses one whole TOML 1.0 document. Returns false after reporting
 // tomlError, or when a callback aborted the parse.
+#if defined(__APPLE__)
+bool parseToml(stl::StringView text, TomlSink& sink, TomlAssignment* assignment = nullptr);
+#else
 bool parseToml(stl::StringView text, TomlSink& sink);
+#endif
+
+void tomlString(stl::StringView text, stl::StringBuilder& out);

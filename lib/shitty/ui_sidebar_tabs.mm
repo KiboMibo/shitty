@@ -473,19 +473,6 @@ namespace {
         return false;
     }
 
-    // sRGB, the space the terminal itself renders in: the panel sits
-    // against the grid and has to agree with it about what a color is.
-    static NSColor* nsColorFromTerminalColor(Color color, CGFloat alpha = 1.0) {
-        return [NSColor colorWithSRGBRed:color.red / 255.0 green:color.green / 255.0 blue:color.blue / 255.0 alpha:alpha];
-    }
-
-    // How far the panel sits from the terminal's own background: six
-    // percent of the foreground mixed into it. Named once because S10
-    // spends it twice - as a mix when the window is opaque, and as the
-    // alpha of an overlay when it is not - and the two are the same
-    // panel only while they are the same number.
-    static const CGFloat sidebarPanelTint = 0.06;
-
     // The bytes behind an NSColor, in the space everything here is built
     // in. Needed because the panel's default colour is mixed by AppKit
     // and the coat arithmetic (tint_coat.h) works on Color: computing
@@ -558,9 +545,6 @@ namespace {
     static const unichar sidebarFolderIcon = 0xF07B;
     static const unichar sidebarBranchIcon = 0xE725;
     static const CGFloat sidebarPillRadius = 6;
-    // The layered window's flat selection, rounder than the glass pill:
-    // the mock's 10, beside a panel whose own corners are 12.
-    static const CGFloat sidebarLayeredPillRadius = 10;
     // Points of air between a split group's frame and the pills of its
     // rows.
     static const CGFloat sidebarGroupInset = 3;
@@ -621,13 +605,6 @@ namespace {
     static const CGFloat sidebarPeekRadius = 12;
     static const CGFloat sidebarPeekOpacity = 0.94;
     static const NSTimeInterval sidebarPeekDelay = 0.3;
-    // The panel's shadow on the surface and the hairline round its edge,
-    // the mock's `-10px 0 28px rgba(0,0,0,.28)` and 1px at 8%: CSS blur is
-    // twice Core Animation's shadowRadius.
-    static const CGFloat sidebarPanelShadowOpacity = 0.28;
-    static const CGFloat sidebarPanelShadowRadius = 14;
-    static const CGFloat sidebarPanelShadowOffset = -10;
-    static const CGFloat sidebarPanelEdgeAlpha = 0.08;
 
     // The pill of one row, in the panel's own (flipped) coordinates, or an
     // empty rect for a row the panel is too short to draw whole.

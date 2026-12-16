@@ -7,6 +7,7 @@
 #include "toml.h"
 
 #include <std/lib/buffer.h>
+#include <std/str/builder.h>
 
 #include <string.h>
 
@@ -84,9 +85,17 @@ namespace {
         TomlKeySegment segments[maxKeySegments];
         size_t segmentCount;
         u32 lastSegmentEnd;
+#if defined(__APPLE__)
+        TomlAssignment* assignment = nullptr;
+        StringView source;
+        size_t bomLength = 0;
+        bool inTable = false;
+        bool capturing = false;
+#endif
 
         TomlParser(TomlSink& sink);
 
+        void onComment();
         bool onNewline();
         bool onPunct(Punct punct, const u8* begin, const u8* end);
         bool onScalar(const u8* begin, const u8* end);
@@ -94,6 +103,9 @@ namespace {
         bool onString(const u8* begin, const u8* end, Quotes quotes);
 
     private:
+#if defined(__APPLE__)
+        size_t lineBegin() const;
+#endif
         bool fail(const char* what);
         bool expectingKey() const;
         Mode keyDoneMode() const;
@@ -162,8 +174,32 @@ TomlParser::Mode TomlParser::keyDoneMode() const {
     return Mode::KeyDot;
 }
 
+#if defined(__APPLE__)
+size_t TomlParser::lineBegin() const {
+    const u8* at = ts;
+    while (at != source.begin() && at[-1] != '\n') {
+        --at;
+    }
+    return bomLength + (at - source.begin());
+}
+#endif
+
+void TomlParser::onComment() {
+#if defined(__APPLE__)
+    if (capturing && depth != 0 && stack[depth - 1] == Context::Array) {
+        assignment->commented = true;
+    }
+#endif
+}
+
 void TomlParser::afterValue() {
     if (depth == 0) {
+#if defined(__APPLE__)
+        if (capturing) {
+            assignment->valueEnd = bomLength + (te - source.begin());
+            capturing = false;
+        }
+#endif
         mode = Mode::LineEnd;
     } else if (stack[depth - 1] == Context::Array) {
         mode = Mode::ArrayNext;
@@ -196,6 +232,12 @@ bool TomlParser::onPunct(Punct punct, const u8* begin, const u8* end) {
     switch (punct) {
         case Punct::BracketOpen:
             if (mode == Mode::LineStart) {
+#if defined(__APPLE__)
+                if (assignment && !inTable) {
+                    assignment->insertAt = lineBegin();
+                    inTable = true;
+                }
+#endif
                 mode = Mode::HeaderIntro;
                 headerArray = false;
                 bracketEnd = end;
@@ -506,6 +548,23 @@ bool TomlParser::emitKey() {
     if (!collectSegments(views)) {
         return fail("empty key");
     }
+#if defined(__APPLE__)
+    if (assignment && !inTable && depth == 0 && views[0] == assignment->key) {
+        if (segmentCount != 1 || assignment->found) {
+            assignment->conflict = true;
+        } else {
+            const u8* value = te;
+            while (value != source.end() && (*value == ' ' || *value == '\t')) {
+                ++value;
+            }
+            assignment->found = true;
+            assignment->lineNumber = line;
+            assignment->lineBegin = lineBegin();
+            assignment->valueBegin = bomLength + (value - source.begin());
+            capturing = true;
+        }
+    }
+#endif
     const bool keep = sink.tomlKey(views, segmentCount);
     segmentCount = 0;
     lastSegmentEnd = 0;
@@ -521,6 +580,11 @@ bool TomlParser::emitTable() {
     if (!collectSegments(views)) {
         return fail("empty table name");
     }
+#if defined(__APPLE__)
+    if (assignment && views[0] == assignment->key) {
+        assignment->conflict = true;
+    }
+#endif
     const bool keep = sink.tomlTable(views, segmentCount, headerArray);
     segmentCount = 0;
     lastSegmentEnd = 0;
@@ -658,7 +722,18 @@ namespace {
 #undef SHITTY_TOML_DATA
 }
 
+#if defined(__APPLE__)
+bool parseToml(StringView text, TomlSink& sink, TomlAssignment* assignment) {
+    // A later syntax error or aborted callback invalidates even an earlier hit.
+    TomlAssignment result;
+    if (assignment) {
+        result.key = assignment->key;
+        result.insertAt = text.length();
+        *assignment = {result.key};
+    }
+#else
 bool parseToml(StringView text, TomlSink& sink) {
+#endif
     Buffer input;
     const u8 bom[3] = {0xef, 0xbb, 0xbf};
     if (text.length() >= 3 && memcmp(text.data(), bom, 3) == 0) {
@@ -681,6 +756,13 @@ bool parseToml(StringView text, TomlSink& sink) {
 #undef SHITTY_TOML_INIT
     }
     const u8* p = (const u8*)input.data();
+#if defined(__APPLE__)
+    if (assignment) {
+        parser.assignment = &result;
+        parser.source = StringView(p, text.length());
+        parser.bomLength = result.insertAt - text.length();
+    }
+#endif
     const u8* pe = p + input.used();
     const u8* eof = pe;
     {
@@ -701,5 +783,28 @@ bool parseToml(StringView text, TomlSink& sink) {
         sink.tomlError(parser.line, StringView(parser.message));
         return false;
     }
+#if defined(__APPLE__)
+    if (assignment) {
+        *assignment = result;
+    }
+#endif
     return true;
+}
+
+void tomlString(StringView text, StringBuilder& out) {
+    static const char hex[] = "0123456789ABCDEF";
+    out << StringView(u8"\"");
+    for (size_t at = 0; at < text.length(); ++at) {
+        const u8 byte = (u8)(text[at]);
+        if (byte == '"' || byte == '\\') {
+            const u8 escaped[2] = {(u8)(0x5C), byte};
+            out << StringView(escaped, 2);
+        } else if (byte < 0x20 || byte == 0x7F) {
+            const u8 escaped[6] = {'\\', 'u', '0', '0', (u8)(hex[byte >> 4]), (u8)(hex[byte & 15])};
+            out << StringView(escaped, 6);
+        } else {
+            out << StringView(text.data() + at, 1);
+        }
+    }
+    out << StringView(u8"\"");
 }

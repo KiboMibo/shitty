@@ -6,6 +6,13 @@
 
 #pragma once
 
+#if defined(__APPLE__)
+#include <std/lib/vector.h>
+#include <std/str/view.h>
+
+bool validRemaps(const stl::Vector<stl::StringView>& rules);
+#endif
+
 namespace plt {
     struct KeyInput;
 }

@@ -353,24 +353,6 @@ bool sameBookmark(const Bookmark& a, const Bookmark& b) {
 }
 
 namespace {
-    void tomlString(StringView text, StringBuilder& out) {
-        static const char hex[] = "0123456789ABCDEF";
-        out << StringView(u8"\"");
-        for (size_t at = 0; at < text.length(); ++at) {
-            const u8 byte = (u8)(text[at]);
-            if (byte == '"' || byte == '\\') {
-                const u8 escaped[2] = {(u8)(0x5C), byte};
-                out << StringView(escaped, 2);
-            } else if (byte < 0x20 || byte == 0x7F) {
-                const u8 escaped[6] = {'\\', 'u', '0', '0', (u8)(hex[byte >> 4]), (u8)(hex[byte & 15])};
-                out << StringView(escaped, 6);
-            } else {
-                out << StringView(text.data() + at, 1);
-            }
-        }
-        out << StringView(u8"\"");
-    }
-
     void keyLine(const char* key, StringView value, StringBuilder& out) {
         if (value.empty()) {
             return;

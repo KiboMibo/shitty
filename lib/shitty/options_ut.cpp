@@ -8,6 +8,15 @@
 
 #include "brand.h"
 
+#if defined(__APPLE__)
+#include "settings_store.h"
+#include "toml.h"
+
+#include <lib/vterm/fatal.h>
+#include <std/alg/defer.h>
+#include <std/sym/s_map.h>
+#endif
+
 #include <std/sys/fd.h>
 #include <std/lib/buffer.h>
 #include <std/mem/obj_pool.h>
@@ -55,6 +64,58 @@ namespace {
         close(raw);
         return path;
     }
+
+#if defined(__APPLE__)
+    const Options& optionsFromToml(ObjPool& pool, StringView text, bool desktop = false) {
+        Buffer path = writeTempConfig(text);
+        STD_DEFER { unlink(path.cStr()); };
+        char program[] = "st";
+        char config[] = "-config";
+        char* argv[] = {program, config, path.cStr(), nullptr};
+        const auto* opts = Options::create(pool, *Brand::generic(), argv, 3, OptionsLoad::Reload, desktop);
+        STD_INSIST(opts->configPath == StringView(path));
+        return *opts;
+    }
+
+    struct SettingsFields {
+        ObjPool::Ref pool = ObjPool::fromMemory();
+        Vector<SettingInfo> infos;
+        SymbolMap<const SettingInfo*> fields{pool.mutPtr()};
+
+        SettingsFields() {
+            collectSettings(infos);
+            for (const auto& info : infos) {
+                if (info.help.empty() || fields.find(info.key)) {
+                    raiseError(StringView(u8"Missing help or duplicate setting: "), info.key);
+                }
+                fields.insert(info.key, &info);
+            }
+        }
+
+        SettingValue check(const Options& opts, StringView key, SettingKind kind, StringView expected, StringView choices = {}) const {
+            const auto* info = fields.find(key);
+            STD_INSIST(info != nullptr);
+            StringBuilder out;
+            const auto value = settingValue(opts, **info, out);
+            if (value.kind != kind || value.choices != choices || StringView(out) != expected) {
+                raiseError(key, StringView(u8": unexpected control or value, expected '"), expected, StringView(u8"', got '"), StringView(out), StringView(u8"'"));
+            }
+            return value;
+        }
+    };
+
+    struct AssignmentSink final: TomlSink {
+        size_t errorLine = 0;
+        bool tomlTable(const StringView*, size_t, bool) override { return true; }
+        bool tomlKey(const StringView*, size_t) override { return true; }
+        bool tomlScalar(TomlType, StringView) override { return true; }
+        bool tomlArrayBegin() override { return true; }
+        bool tomlArrayEnd() override { return true; }
+        bool tomlInlineTableBegin() override { return true; }
+        bool tomlInlineTableEnd() override { return true; }
+        void tomlError(size_t line, StringView) override { errorLine = line; }
+    };
+#endif
 
 }
 
@@ -184,6 +245,237 @@ STD_TEST_SUITE(Options) {
         }
     }
 
+#if defined(__APPLE__)
+    STD_TEST(EveryPublicSettingHasOneEditableRowInItsSection) {
+        SettingsFields model;
+        const Options& opts = optionsFromToml(*model.pool, u8"");
+        StringBuilder out;
+        size_t row = 0;
+        const auto section = [&](StringView name, StringView expected) {
+            StringBuilder keys;
+            while (row < settingRowCount && settingRows[row].section == name) {
+                const auto key = settingRows[row++].key;
+                const auto* info = model.fields.find(key);
+                if (!info) {
+                    raiseError(StringView(u8"Missing setting or repeated row: "), key);
+                }
+                const auto kind = settingValue(opts, **info, out).kind;
+                if (kind == SettingKind::Unavailable || (*info)->flag != (kind == SettingKind::Flag)) {
+                    raiseError(StringView(u8"Wrong control for "), key);
+                }
+                model.fields.erase(key);
+                if (!keys.empty()) {
+                    keys << StringView(u8" ");
+                }
+                keys << key;
+            }
+            if (StringView(keys) != expected) {
+                raiseError(name, StringView(u8" has unexpected rows: "), StringView(keys));
+            }
+        };
+        section(u8"Appearance", u8"colorScheme font fontsize optical soft boldColors backgroundOpacity sidebarOpacity backgroundBlur syncColors sidebarColor bg fg cr rv showWraps unicodeWidths");
+        section(u8"Window & Tabs", u8"tabs tabBar panes layeredWindow autoHideChrome transparentTitlebar no-decorations border geometry title titleFallback "
+                                 u8"maximized fullscreen sidebarWidth sidebarTabTint sidebarTabColor sidebarTabOpacity panelGap panelRadius paneDividerWidth paneDividerColor");
+        section(u8"Behavior", u8"shell directory login shellIntegration promptEditor naturalEditing altScroll autoCopy altSendsEscape modifyOtherKeys kittyCtrlBaseLayout saveLines "
+                             u8"remap snippet uriScheme allowOsc52Read allowWindowOps osc52Select verbose bookmarksFile cloneDirectory teleportLogin dump");
+        section(u8"Quick Terminal", u8"quick quickHotkey quickGeometry quickCornerRadius quickRememberFrame quickFullscreenHotkey quickCompanion");
+        section(u8"Palette", u8"color0 color1 color2 color3 color4 color5 color6 color7 color8 color9 color10 color11 color12 color13 color14 color15");
+        STD_INSIST(row == settingRowCount);
+        if (const auto* extra = model.fields.any()) {
+            raiseError(StringView(u8"Unexpected public setting: "), (*extra)->key);
+        }
+        STD_INSIST(settingValue(opts, {u8"color16", {}, false}, out).kind == SettingKind::Unavailable);
+    }
+
+    STD_TEST(SyncColorsDerivesReadableUpperGlassAndTextFromLowerGlass) {
+        SettingsFields model;
+        // Dark lower glass: upper glass stays dark, text is light and readable.
+        const auto& darkOpts = optionsFromToml(*model.pool, u8"syncColors = true\nsidebarColor = '#1e2430'\n");
+        STD_INSIST(darkOpts.syncColors);
+        STD_INSIST(darkOpts.vt.bg.red < darkOpts.sidebarColor.red);
+        STD_INSIST(darkOpts.vt.fg.red > 200 && darkOpts.vt.fg.green > 200 && darkOpts.vt.fg.blue > 200);
+
+        // Light lower glass: upper glass stays light, text is dark and readable.
+        const auto& lightOpts = optionsFromToml(*model.pool, u8"syncColors = true\nsidebarColor = '#e8edf5'\n");
+        STD_INSIST(lightOpts.syncColors);
+        STD_INSIST(lightOpts.vt.bg.red >= lightOpts.sidebarColor.red);
+        STD_INSIST(lightOpts.vt.fg.red < 60 && lightOpts.vt.fg.green < 60 && lightOpts.vt.fg.blue < 60);
+
+        // Saturated mid-tone lower glass (#00ad00): upper glass deepens and text is bright readable white.
+        const auto& vividOpts = optionsFromToml(*model.pool, u8"syncColors = true\nsidebarColor = '#00ad00'\n");
+        STD_INSIST(vividOpts.syncColors);
+        STD_INSIST(vividOpts.vt.bg.green < vividOpts.sidebarColor.green);
+        STD_INSIST(vividOpts.vt.fg.red > 220 && vividOpts.vt.fg.green > 220 && vividOpts.vt.fg.blue > 220);
+    }
+
+    STD_TEST(SettingsShowConfiguredValuesBeforeRuntimeOverrides) {
+        SettingsFields model;
+        const auto& opts = optionsFromToml(*model.pool,
+            u8"tabs = false\ntabBar = 'sidebar'\nlogin = false\nunicodeWidths = 0\n"
+            u8"colorScheme = 'Classic'\ncolor1 = '#0ACDEF'\ncolor10 = '#234'\ncolor15 = 'ba0123'\n"
+            u8"rv = true\nbg = '#123456'\nfg = '#abcdef'\ncr = '#F06'\nsidebarColor = '#234567'\n"
+            u8"backgroundBlur = true\ntitleFallback = 'none'\nosc52Select = 'clipboard'\n"
+            u8"allowOsc52Read = true\naltSendsEscape = false\nno-decorations = true\n"
+            u8"title = 'Notes #1'\ngeometry = '124x39'\nquickGeometry = '82%x560+17+9%'\n"
+            u8"font = ['Mono', 'Fallback 2']\nremap = ['ctrl+b=ctrl+d', 'ctrl+h=left']\nuriScheme = ['ssh', 'Git']\n", true);
+        STD_INSIST(!opts.sidebarTabs && opts.vt.bg.red == 0xab && opts.vt.fg.red == 0x12);
+        model.check(opts, u8"tabs", SettingKind::Flag, u8"false");
+        model.check(opts, u8"login", SettingKind::Flag, u8"false");
+        model.check(opts, u8"rv", SettingKind::Flag, u8"true");
+        model.check(opts, u8"allowOsc52Read", SettingKind::Flag, u8"true");
+        model.check(opts, u8"altSendsEscape", SettingKind::Flag, u8"false");
+        model.check(opts, u8"no-decorations", SettingKind::Flag, u8"true");
+        model.check(opts, u8"unicodeWidths", SettingKind::Integer, u8"0");
+        model.check(opts, u8"tabBar", SettingKind::Choice, u8"sidebar", u8"top,sidebar");
+        model.check(opts, u8"backgroundBlur", SettingKind::Choice, u8"blur", u8"off,blur,glass");
+        model.check(opts, u8"titleFallback", SettingKind::Choice, u8"none", u8"process,none");
+        model.check(opts, u8"osc52Select", SettingKind::Choice, u8"clipboard", u8"primary,clipboard");
+        model.check(opts, u8"colorScheme", SettingKind::Choice, u8"classic");
+        model.check(opts, u8"bg", SettingKind::Color, u8"#123456");
+        model.check(opts, u8"fg", SettingKind::Color, u8"#abcdef");
+        model.check(opts, u8"cr", SettingKind::Color, u8"#ff0066");
+        model.check(opts, u8"color1", SettingKind::Color, u8"#0acdef");
+        model.check(opts, u8"color10", SettingKind::Color, u8"#223344");
+        model.check(opts, u8"color15", SettingKind::Color, u8"#ba0123");
+        model.check(opts, u8"sidebarColor", SettingKind::Color, u8"#234567");
+        model.check(opts, u8"sidebarTabColor", SettingKind::Color, u8"");
+        model.check(opts, u8"title", SettingKind::Text, u8"Notes #1");
+        model.check(opts, u8"geometry", SettingKind::Text, u8"124x39");
+        model.check(opts, u8"quickGeometry", SettingKind::Text, u8"82%x560+17+9%");
+        model.check(opts, u8"font", SettingKind::List, u8"Mono\nFallback 2");
+        model.check(opts, u8"remap", SettingKind::List, u8"ctrl+b=ctrl+d\nctrl+h=left");
+        model.check(opts, u8"uriScheme", SettingKind::List, u8"ssh\nGit");
+    }
+
+    STD_TEST(IntegerSettingsExposeBothLimitsAndTheirOwnDecimalValues) {
+        SettingsFields model;
+        const struct {
+            StringView key;
+            int values[3]; // Minimum, distinct interior value, maximum.
+        } limits[] = {
+            {u8"border", {0, 3, 3000}}, {u8"paneDividerWidth", {0, 4, 3000}},
+            {u8"sidebarWidth", {1, 245, 3000}}, {u8"fontsize", {1, 19, 255}},
+            {u8"soft", {-1, 7, 100}}, {u8"backgroundOpacity", {0, 80, 100}},
+            {u8"sidebarTabTint", {0, 61, 100}}, {u8"sidebarOpacity", {0, 48, 100}},
+            {u8"sidebarTabOpacity", {0, 23, 100}}, {u8"panelGap", {0, 9, 100}},
+            {u8"panelRadius", {0, 14, 100}}, {u8"quickCornerRadius", {0, 37, 1000}},
+            {u8"saveLines", {0, 3210, 50000}}, {u8"unicodeWidths", {0, 15, 99}},
+            {u8"modifyOtherKeys", {0, 1, 2}},
+        };
+        for (size_t column = 0; column < 3; ++column) {
+            StringBuilder text;
+            text << StringView(u8"backgroundBlur = 'off'\n");
+            for (const auto& field : limits) {
+                text << field.key << StringView(u8" = ") << field.values[column] << endL;
+            }
+            const auto& opts = optionsFromToml(*model.pool, text);
+            for (const auto& field : limits) {
+                StringBuilder expected;
+                expected << field.values[column];
+                const auto value = model.check(opts, field.key, SettingKind::Integer, expected);
+                if (value.min != field.values[0] || value.max != field.values[2]) {
+                    raiseError(StringView(u8"Incorrect limits for "), field.key);
+                }
+            }
+        }
+    }
+
+    STD_TEST(ModifyOtherKeysStillClampsInTheOptionsParser) {
+        auto pool = ObjPool::fromMemory();
+        STD_INSIST(optionsFromToml(*pool, u8"modifyOtherKeys = -1").vt.modifyOtherKeys == 0);
+        STD_INSIST(optionsFromToml(*pool, u8"modifyOtherKeys = 3").vt.modifyOtherKeys == 2);
+    }
+
+    STD_TEST(CommandLineKeysOwnCanonicalNamesOnceAndStopAtTheCommand) {
+        auto pool = ObjPool::fromMemory();
+        Buffer path = writeTempConfig(u8"optical = true\ntitle = 'config'\n");
+        STD_DEFER { unlink(path.cStr()); };
+        char program[] = "st", config[] = "-config", border[] = "-bor", width[] = "8", optical[] = "+optical";
+        char resource[] = "-allowWindowOps", enabled[] = "true", font[] = "-font", first[] = "First", second[] = "Second";
+        char execute[] = "-e", command[] = "echo", title[] = "-title", ignored[] = "child";
+        char* argv[] = {program, config, path.cStr(), border, width, optical, resource, enabled, font, first, font, second, execute, command, title, ignored, nullptr};
+        const auto* opts = Options::create(*pool, *Brand::generic(), argv, 16, OptionsLoad::Reload);
+        resource[1] = 'X';
+        STD_INSIST(opts->border == 8 && !opts->optical && opts->vt.allowWindowOps);
+        STD_INSIST(opts->fontnames.length() == 2 && opts->fontnames[0] == u8"First" && opts->fontnames[1] == u8"Second");
+        STD_INSIST(opts->vt.title == u8"config" && argv[1] == execute && argv[3] == title);
+        const StringView keys[] = {u8"config", u8"border", u8"optical", u8"allowWindowOps", u8"font"};
+        STD_INSIST(opts->commandLineKeys.length() == sizeof(keys) / sizeof(keys[0]));
+        for (const auto key : keys) {
+            size_t count = 0;
+            for (const auto actual : opts->commandLineKeys) {
+                count += actual == key;
+            }
+            STD_INSIST(count == 1);
+        }
+    }
+
+    STD_TEST(ConfigFingerprintUsesUnexpandedMainFileBytesIncludingEmptyFiles) {
+        auto pool = ObjPool::fromMemory();
+        Buffer base = writeTempConfig(u8"border = 9\n");
+        STD_DEFER { unlink(base.cStr()); };
+        StringBuilder text;
+        text << StringView(u8"import = [");
+        tomlString(base, text);
+        text << StringView(u8"]\r\n# ${HOME} ${TMPDIR} ${PATH}");
+        const auto& opts = optionsFromToml(*pool, text);
+        STD_INSIST(opts.border == 9);
+        STD_INSIST(opts.configFilePresent && opts.configFileHash == StringView(text).hash64());
+        const auto& empty = optionsFromToml(*pool, u8"");
+        STD_INSIST(empty.configFilePresent && empty.configFileHash == StringView(u8"").hash64());
+    }
+
+    STD_TEST(TomlAssignmentsSpanTheOriginalBytesAndOnlyFlagInternalComments) {
+        AssignmentSink sink;
+        const StringView before = u8"\ufefftitle = '''line one\r\nfont = 'shadow'\r\n'''\r\n";
+        const StringView key = u8"  \"fo\\u006et\" =\t ";
+        const StringView value = u8"[\r\n  'A]#', # keep\r\n  'B',\r\n]";
+        const StringView tail = u8"  # after\r\n";
+        StringBuilder text;
+        text << before << key << value << tail << StringView(u8"  [[symbolFont]]\r\nfont = 'nested'");
+        TomlAssignment list{u8"font"};
+        STD_INSIST(parseToml(text, sink, &list));
+        STD_INSIST(list.found && !list.conflict && list.commented);
+        STD_INSIST(list.lineNumber == 4 && list.lineBegin == before.length());
+        STD_INSIST(list.valueBegin == before.length() + key.length());
+        STD_INSIST(list.valueEnd == list.valueBegin + value.length());
+        STD_INSIST(list.insertAt == list.valueEnd + tail.length());
+
+        const StringView plain = u8"\ufeff\tfont = ['#]',\n 'B'] # outside";
+        TomlAssignment clean{u8"font"};
+        STD_INSIST(parseToml(plain, sink, &clean));
+        STD_INSIST(clean.found && !clean.commented && !clean.conflict);
+        STD_INSIST(clean.lineBegin == 3 && clean.lineNumber == 1 && clean.insertAt == plain.length());
+        STD_INSIST(clean.valueEnd == plain.length() - StringView(u8" # outside").length());
+
+        const StringView nested = u8"font = { font = ['nested'], id = 1 }";
+        TomlAssignment table{u8"font"};
+        STD_INSIST(parseToml(nested, sink, &table));
+        STD_INSIST(table.found && !table.conflict && !table.commented);
+        STD_INSIST(table.valueBegin == StringView(u8"font = ").length() && table.valueEnd == nested.length());
+    }
+
+    STD_TEST(TomlAssignmentConflictsAreConfinedToTheDecodedRootPath) {
+        AssignmentSink sink;
+        const StringView conflicts[] = {
+            u8"font = 'A'\n\"f\\u006fnt\" = 'B'", u8"'font'.family = 'A'",
+            u8"[font.style]", u8"[other]\n[['font']]",
+        };
+        for (const auto text : conflicts) {
+            TomlAssignment assignment{u8"font"};
+            STD_INSIST(parseToml(text, sink, &assignment) && assignment.conflict);
+        }
+        const StringView root = u8"other = { font = 'inline' }\n# font = 'comment'\n";
+        StringBuilder text;
+        text << root << StringView(u8"\t[otherTable]\nfont = 'nested'");
+        TomlAssignment absent{u8"font"};
+        STD_INSIST(parseToml(text, sink, &absent));
+        STD_INSIST(!absent.found && !absent.conflict && absent.insertAt == root.length());
+        TomlAssignment invalid{u8"font"};
+        STD_INSIST(!parseToml(u8"font = 'A'\nbad = broken", sink, &invalid));
+        STD_INSIST(sink.errorLine == 2);
+    }
+#endif
     STD_TEST(SymbolFontTablesParseFromConfig) {
         auto pool = ObjPool::fromMemory();
         Buffer config = writeTempConfig(StringView(

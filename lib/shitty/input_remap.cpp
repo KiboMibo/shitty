@@ -54,12 +54,13 @@ namespace {
     }
 
     struct InputRemapState {
+        explicit InputRemapState(ObjPool& owner);
         InputRemapState(ObjPool& owner, Composer& composer);
 
+        bool parseRule(StringView rule);
         bool apply(plt::KeyInput& input);
 
     private:
-        bool parseRule(StringView rule);
         bool parseChord(StringView text, u16& modifiers, u64& identity, RemapTarget& target, bool source);
         u64 eventIdentity(const plt::KeyInput& input) const;
         bool rewrite(plt::KeyInput& input, const RemapTarget& target) const;
@@ -82,7 +83,7 @@ namespace {
     };
 }
 
-InputRemapState::InputRemapState(ObjPool& owner, Composer& composer)
+InputRemapState::InputRemapState(ObjPool& owner)
     : nameToKey_(&owner)
     , chords_(&owner)
     , pressed_(&owner)
@@ -90,6 +91,11 @@ InputRemapState::InputRemapState(ObjPool& owner, Composer& composer)
     for (const InputKeyName& entry : inputKeyNames) {
         nameToKey_.insert(StringView(entry.name), entry.key);
     }
+}
+
+InputRemapState::InputRemapState(ObjPool& owner, Composer& composer)
+    : InputRemapState(owner)
+{
     for (size_t index = 0; index < composer.opts->remaps.length(); ++index) {
         const StringView rule = composer.opts->remaps[index];
         if (!parseRule(rule)) {
@@ -176,6 +182,22 @@ bool InputRemapState::parseRule(StringView rule) {
     chords_.insert(chordKey(fromModifiers, fromIdentity), intoTarget);
     return true;
 }
+
+#if defined(__APPLE__)
+bool validRemaps(const Vector<StringView>& rules) {
+    if (rules.empty()) {
+        return true;
+    }
+    auto pool = ObjPool::fromMemory();
+    InputRemapState state(*pool);
+    for (const StringView rule : rules) {
+        if (!state.parseRule(rule)) {
+            return false;
+        }
+    }
+    return true;
+}
+#endif
 
 u64 InputRemapState::eventIdentity(const plt::KeyInput& input) const {
     if (input.key != plt::InputKey::Printable && input.key != plt::InputKey::Unknown) {

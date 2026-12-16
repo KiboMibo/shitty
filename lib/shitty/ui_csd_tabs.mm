@@ -234,12 +234,6 @@ void CallConfigChanged::onListen(void*) {
 }
 
 namespace {
-    // sRGB, the space the terminal itself renders in: a calibrated color
-    // would land beside the grid it is supposed to continue or blend into.
-    static NSColor* nsColorFromTerminalColor(Color color, CGFloat alpha = 1.0) {
-        return [NSColor colorWithSRGBRed:color.red / 255.0 green:color.green / 255.0 blue:color.blue / 255.0 alpha:alpha];
-    }
-
     // Whether the window is backed by the system's glass, asked of the
     // live view hierarchy and deliberately not re-derived from the
     // options - the same question ui_sidebar_tabs.mm asks, spelled the

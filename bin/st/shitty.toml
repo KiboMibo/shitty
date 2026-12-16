@@ -194,6 +194,11 @@ tabBar = "sidebar"
 # covers more of what shows through.
 # sidebarColor = "#363c4a"
 
+# CLI: -syncColors / +syncColors — Derive the upper glass panel background (`bg`)
+# and a readable high-contrast text color (`fg`) from the lower glass color
+# (`sidebarColor`, or the active theme background when `sidebarColor` is unset).
+syncColors = false
+
 # CLI: -sidebarWidth POINTS — Set the sidebar tab list's width in points.
 sidebarWidth = 220
 

@@ -93,9 +93,10 @@ struct PaletteEnv {
     stl::StringView variables;
 };
 
-// Strings live in the ObjPool the instance was created in. Whole option
-// values are NUL terminated; parsed snippet names are subviews and must
-// be read by length rather than passed as C strings.
+// Strings are static or live in the ObjPool the instance was created in.
+// Whole option values are NUL terminated so a view's data() doubles as a C
+// string for the libc calls that need one; parsed snippet names are subviews
+// and must be read by length rather than passed as C strings.
 //
 // The member initializers below are NOT the product's defaults, and are
 // not meant to be. Production never reads one: OptionsParser::parse()
@@ -216,10 +217,19 @@ struct Options {
     // The main config file OptionsParser::loadConfigFile() resolved for
     // this process - set whether or not the file actually exists, empty
     // when no config path could even be computed (no -config, no HOME,
-    // no XDG_CONFIG_HOME). quick_companion.cpp's self-reference guard
-    // canonicalizes this and compares it against quickCompanion's own
-    // target; it is otherwise unused.
+    // no XDG_CONFIG_HOME). Used by the quick companion's self-reference
+    // guard and by Settings, including when creating the file.
     stl::StringView configPath;
+#if defined(__APPLE__)
+    // Settings needs the choices before palette overrides, disabled tabs
+    // and the system width probe turn them into effective values.
+    stl::StringView colorSchemeName;
+    stl::StringView tabBarName;
+    stl::Vector<stl::StringView> commandLineKeys;
+    u64 configFileHash = 0;
+    bool configFilePresent = false;
+    u8 unicodeWidthsSetting = 0;
+#endif
     // The quick-terminal window's size and position, parsed from
     // -quickGeometry by lib/shitty/quick_geometry.cpp. The product
     // default is the table's, 90%x75%+5%+10% - an inset panel rather
@@ -319,6 +329,7 @@ struct Options {
     BackdropMode backgroundBlur = BackdropMode::Off;
     bool sidebarColorSet = false;
     bool sidebarTabColorSet = false;
+    bool syncColors = false;
     bool transparentTitlebar = false;
     bool rv = false;
 

@@ -22,6 +22,9 @@
 #include "darts.h"
 #include "quick_geometry.h"
 #include "terminal_colors.h"
+#if defined(__APPLE__)
+#include "settings_store.h"
+#endif
 
 #include <lib/vterm/num.h>
 #include <lib/vterm/fatal.h>
@@ -37,6 +40,7 @@
 #include <std/ios/fs_utils.h>
 #include <std/mem/obj_pool.h>
 
+#include <math.h>
 #include <wchar.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +50,73 @@ using namespace stl;
 extern "C" char** environ;
 
 namespace {
+
+    double srgbToLinear(u8 value) {
+        const double c = value / 255.0;
+        return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+    }
+
+    double relativeLuminance(Color color) {
+        return 0.2126 * srgbToLinear(color.red) +
+               0.7152 * srgbToLinear(color.green) +
+               0.0722 * srgbToLinear(color.blue);
+    }
+
+    double contrastRatio(Color a, Color b) {
+        const double la = relativeLuminance(a);
+        const double lb = relativeLuminance(b);
+        const double hi = la > lb ? la : lb;
+        const double lo = la > lb ? lb : la;
+        return (hi + 0.05) / (lo + 0.05);
+    }
+
+    Color blendColors(Color a, Color b, double fraction) {
+        const auto mix = [&](u8 x, u8 y) -> u8 {
+            const long v = lround(x + (y - (double)x) * fraction);
+            return (u8)(v < 0 ? 0 : (v > 255 ? 255 : v));
+        };
+        return Color{mix(a.red, b.red), mix(a.green, b.green), mix(a.blue, b.blue)};
+    }
+
+    // Derive the upper glass panel color and a high-contrast readable text
+    // color from the lower glass (sidebar/surface) color.
+    void deriveSyncedColors(Color lower, Color& outBg, Color& outFg) {
+        const double lumLower = relativeLuminance(lower);
+        if (lumLower < 0.179) {
+            if (lumLower < 0.015) {
+                outBg = blendColors(lower, Color{255, 255, 255}, 0.06);
+            } else {
+                outBg = blendColors(lower, Color{8, 9, 12}, 0.24);
+            }
+        } else if (lumLower >= 0.45) {
+            if (lumLower > 0.88) {
+                outBg = blendColors(lower, Color{216, 222, 232}, 0.08);
+            } else {
+                outBg = blendColors(lower, Color{255, 255, 255}, 0.30);
+            }
+        } else {
+            // Saturated mid-tones (e.g. vivid green or medium blue): deepen the
+            // upper panel so text stays calm and achieves high contrast.
+            outBg = blendColors(lower, Color{8, 10, 14}, 0.45);
+        }
+
+        const auto pickInk = [&](Color baseInk, Color extremeInk) {
+            Color candidate = blendColors(baseInk, lower, 0.08);
+            for (int step = 1; step <= 10; ++step) {
+                if (contrastRatio(candidate, outBg) >= 7.0) {
+                    return candidate;
+                }
+                candidate = blendColors(candidate, extremeInk, step / 10.0);
+            }
+            return extremeInk;
+        };
+
+        const Color lightInk = pickInk(Color{245, 247, 250}, Color{255, 255, 255});
+        const Color darkInk = pickInk(Color{16, 18, 24}, Color{0, 0, 0});
+        const double lightContrast = contrastRatio(lightInk, outBg);
+        const double darkContrast = contrastRatio(darkInk, outBg);
+        outFg = lightContrast >= darkContrast ? lightInk : darkInk;
+    }
 
     enum class OptionKind {
         NoArg,
@@ -123,7 +194,8 @@ namespace {
         {"quickRememberFrame", OptionKind::NoArg, "true", "true", "Remember the quick-terminal window's manually set position and size across shows"},
         {"quickFullscreenHotkey", OptionKind::SepArg, nullptr, nullptr, "Chord that toggles quick-terminal window fullscreen; empty disables it"},
         {"tabBar", OptionKind::SepArg, nullptr, "sidebar", "Where the tab bar lives: top or sidebar"},
-        {"sidebarColor", OptionKind::SepArg, nullptr, nullptr, "Color of the sidebar tab list; defaults to a shade off the terminal background, and every other shade in the panel follows it. A color far from the background necessarily covers more of what shows through a translucent window"},
+        {"sidebarColor", OptionKind::SepArg, nullptr, nullptr, "Color of the lower glass (window surface and sidebar tab list); defaults to a shade off the terminal background"},
+        {"syncColors", OptionKind::NoArg, "true", "false", "Derive upper glass background and readable text color from the lower glass color"},
         {"sidebarTabTint", OptionKind::SepArg, nullptr, "65", "How opaque the active tab's glass pill is, 0..100 on the same scale as backgroundOpacity; 100 is the terminal background flat, 0 is clear glass with the desktop straight through. Only -backgroundBlur glass draws that pill, and only with +layeredWindow: the layered window (the default) draws the active tab flat, so this does nothing under blur, off, or the default layered surface"},
         {"sidebarWidth", OptionKind::SepArg, nullptr, "220", "Width of the sidebar tab list in points"},
         {"layeredWindow", OptionKind::NoArg, "true", "true", "Draw the terminal as a rounded panel laid over the window's own surface, the sidebar tab list on the surface beneath it. macOS and Wayland, with -tabBar sidebar; the panel takes -bg and -backgroundOpacity, the surface -sidebarColor and -sidebarOpacity"},
@@ -195,7 +267,6 @@ namespace {
         void loadConfigFrom(StringView path, bool required, int depth);
         bool get(const char* name, StringView& out, OptionSource* src = nullptr);
         const OptionDesc* findOption(const char* prefix);
-        bool isAdvancedOption(StringView name) const;
         bool isConfigurableOption(StringView name) const;
         void getBorder(u16& outBorder);
         void getBackgroundOpacity(u16& outOpacity);
@@ -242,6 +313,24 @@ namespace {
     };
 }
 
+#if defined(__APPLE__)
+void collectSettings(Vector<SettingInfo>& out) {
+    out.grow(sizeof(optionsTable) / sizeof(OptionDesc) + sizeof(resourceTable) / sizeof(ResourceDesc));
+    for (const auto& option : optionsTable) {
+        if (!option.cliOnly && option.parseType != OptionKind::SkipLine) {
+            out.pushBack({option.option, option.helpDescr, option.parseType == OptionKind::NoArg});
+        }
+    }
+    for (const auto& resource : resourceTable) {
+        if (resource.hidden) {
+            continue;
+        }
+        const StringView value(resource.hardDefault == nullptr ? "" : resource.hardDefault);
+        out.pushBack({resource.resource, resource.helpDescr, value == StringView(u8"true") || value == StringView(u8"false")});
+    }
+}
+#endif
+
 // The list-shaped options; everything else in the config file is a
 // scalar.
 Vector<StringView>* OptionsParser::configList(StringView name) {
@@ -287,10 +376,6 @@ const OptionDesc* OptionsParser::findOption(const char* prefix) {
     return &optionsTable[resolved];
 }
 
-bool OptionsParser::isAdvancedOption(StringView name) const {
-    return resourceTrie->find(name) >= 0;
-}
-
 stl::StringView backdropModeName(BackdropMode mode) {
     switch (mode) {
         case BackdropMode::Blur:
@@ -308,7 +393,7 @@ bool OptionsParser::isConfigurableOption(StringView name) const {
     if (option >= 0) {
         return !optionsTable[option].cliOnly;
     }
-    return isAdvancedOption(name);
+    return resourceTrie->find(name) >= 0;
 }
 
 namespace {
@@ -907,6 +992,42 @@ namespace {
     }
 }
 
+#if defined(__APPLE__)
+bool locateSetting(ObjPool& pool, StringView text, TomlAssignment& assignment) {
+    Vector<StringView> imports;
+    ImportScanSink scan(pool, imports);
+    if (!parseToml(text, scan, &assignment)) {
+        return false;
+    }
+    if (!text.search(StringView(u8"${"))) {
+        return true;
+    }
+    if (assignment.conflict) {
+        return false;
+    }
+
+    Buffer expanded(text);
+    substituteEnvironment(expanded);
+    TomlAssignment resolved{assignment.key};
+    ImportScanSink expandedScan(pool, imports);
+    if (!parseToml(StringView(expanded), expandedScan, &resolved) || resolved.conflict ||
+        resolved.found != assignment.found || resolved.lineNumber != assignment.lineNumber) {
+        return false;
+    }
+    if (assignment.found) {
+        return true;
+    }
+    // An expansion can introduce a table before the insertion point even
+    // when neither document contains the key.
+    if (assignment.insertAt == text.length()) {
+        return resolved.insertAt == expanded.used();
+    }
+    Buffer root(text.prefix(assignment.insertAt));
+    substituteEnvironment(root);
+    return resolved.insertAt == root.used();
+}
+#endif
+
 void OptionsParser::loadConfigFile() {
     StringBuilder path;
     bool required = false;
@@ -977,6 +1098,12 @@ void OptionsParser::loadConfigFrom(StringView path, bool required, int depth) {
         }
         return;
     }
+#if defined(__APPLE__)
+    if (depth == 0) {
+        configFilePresent = true;
+        configFileHash = StringView(text).hash64();
+    }
+#endif
     substituteEnvironment(text);
     // Imports first, in order, so a later import and then the file's
     // own keys each override what came before them.
@@ -1141,6 +1268,9 @@ void OptionsParser::getUnicodeWidths(UnicodeWidths& outWidths) {
     if (!get("unicodeWidths", value) || !parseNumber(value, version) || version < 0 || version > 99) {
         raiseError(StringView(u8"-unicodeWidths: expected a Unicode major version, 0 to match the system"));
     }
+#if defined(__APPLE__)
+    unicodeWidthsSetting = (u8)(version);
+#endif
     if (version == 0) {
         // Match this system's libc: the shells at the pty's far end
         // measure their lines with its wcwidth, and agreeing with it
@@ -1284,6 +1414,14 @@ Options* Options::create(ObjPool& pool, Brand& brand, char** argv, int argc, Opt
 }
 
 void OptionsParser::initialize(int* argc, char** argv) {
+    const auto setCommandLine = [this](StringView key, StringView value) {
+        commandLine.insert(key, value);
+#if defined(__APPLE__)
+        if (commandLine.size() > commandLineKeys.length()) {
+            commandLineKeys.pushBack(key);
+        }
+#endif
+    };
     int output = 1;
 
     for (int input = 1; input < *argc; ++input) {
@@ -1305,20 +1443,21 @@ void OptionsParser::initialize(int* argc, char** argv) {
 
         const OptionDesc* option = findOption(name);
         if (option == nullptr) {
-            if (!isAdvancedOption(StringView(name))) {
+            const i32 resource = resourceTrie->find(StringView(name));
+            if (resource < 0) {
                 raiseError(StringView(u8"unknown option: "), StringView(argument));
             }
 
             if (input + 1 >= *argc) {
                 raiseError(StringView(argument), StringView(u8": missing value"));
             }
-            commandLine.insert(StringView(name), pool.intern(StringView(argv[++input])));
+            setCommandLine(resourceTable[resource].resource, pool.intern(StringView(argv[++input])));
             continue;
         }
 
         switch (option->parseType) {
             case OptionKind::NoArg:
-                commandLine.insert(StringView(option->option), StringView(enabled ? option->implValue : "false"));
+                setCommandLine(option->option, enabled ? option->implValue : "false");
                 break;
             case OptionKind::SepArg: {
                 // A form hint and not merely a complaint. -backgroundBlur
@@ -1347,7 +1486,7 @@ void OptionsParser::initialize(int* argc, char** argv) {
                     raiseError(StringView(argument), StringView(u8": missing value"), StringView(hint));
                 }
                 const StringView value = pool.intern(StringView(argv[++input]));
-                commandLine.insert(StringView(option->option), value);
+                setCommandLine(option->option, value);
                 if (StringView(option->option) == StringView(u8"font")) {
                     fontnames.pushBack(value);
                 }
@@ -1584,6 +1723,9 @@ void OptionsParser::parse() {
         if (scheme == nullptr) {
             raiseError(StringView(u8"-colorScheme: unknown scheme: "), schemeName, StringView(u8"; use -listColorSchemes"));
         }
+#if defined(__APPLE__)
+        colorSchemeName = StringView(scheme->name);
+#endif
         vt.fg = scheme->foregroundColor();
         vt.bg = scheme->backgroundColor();
         vt.palette = scheme->ansiPalette();
@@ -1618,6 +1760,16 @@ void OptionsParser::parse() {
         for (size_t index = 0; index < 16; ++index) {
             applyColorOption(paletteNames[index], vt.palette[index]);
         }
+        StringView sidebar;
+        sidebarColorSet = get("sidebarColor", sidebar);
+        if (sidebarColorSet) {
+            convColor("sidebarColor", sidebar, sidebarColor);
+        }
+        syncColors = getBool("syncColors");
+        if (syncColors) {
+            const Color base = sidebarColorSet ? sidebarColor : vt.bg;
+            deriveSyncedColors(base, vt.bg, vt.fg);
+        }
         rv = getBool("rv");
         if (rv) {
             xchg(vt.fg, vt.bg);
@@ -1641,21 +1793,6 @@ void OptionsParser::parse() {
         StringView divider;
         (void)(get("paneDividerColor", divider));
         convColor("paneDividerColor", divider, paneDividerColor);
-        // C10. Same shape as the divider above, with one difference that
-        // decides the whole option: there is no default to resolve here.
-        //
-        // The panel's own default is six percent of the foreground mixed
-        // into the background, and that mix is done by AppKit, in sRGB,
-        // by NSColor. Computing it here in integers would land a byte or
-        // two off it - which is to say the default would change, on a
-        // fork whose upstream has no such option at all. So the flag
-        // says whether anyone asked, and an unasked sidebar takes the
-        // path it took before this option existed, unchanged.
-        StringView sidebar;
-        sidebarColorSet = get("sidebarColor", sidebar);
-        if (sidebarColorSet) {
-            convColor("sidebarColor", sidebar, sidebarColor);
-        }
         vt.altScrollMode = getBool("altScroll");
         naturalEditing = getBool("naturalEditing");
         vt.promptEditor = getBool("promptEditor");
@@ -1710,6 +1847,9 @@ void OptionsParser::parse() {
         if (tabBar != StringView(u8"top") && tabBar != StringView(u8"sidebar")) {
             raiseError(StringView(u8"-tabBar: expected top or sidebar"));
         }
+#if defined(__APPLE__)
+        tabBarName = tabBar;
+#endif
         tabs = getBool("tabs");
         // No tabs, no list of them: the sidebar, its chord and the window
         // chrome drawn around it all hang off this one bit.

@@ -838,6 +838,8 @@ if darwin:
     all_libshitty_sources.append("$(S)/lib/shitty/ui_sidebar_tabs.mm")
     all_libshitty_sources.append("$(S)/lib/shitty/ui_quick_access.mm")
     all_libshitty_sources.append("$(S)/lib/shitty/ui_palette.mm")
+    all_libshitty_sources.append("$(S)/lib/shitty/settings_store.mm")
+    all_libshitty_sources.append("$(S)/lib/shitty/ui_settings.mm")
 vterm_source = "$(S)/lib/vterm/vterm.cpp"
 font_embedded_source = "$(S)/lib/shitty/font_embedded.cpp"
 application_source = "$(S)/lib/shitty/application.cpp"

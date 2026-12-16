@@ -65,4 +65,32 @@ namespace {
         return composer.opts->layeredWindow && composer.opts->sidebarTabs && window != nil && windowTintAlpha(composer, window) < 1.0;
     }
 
+    // sRGB, the space the terminal itself renders in: chrome sits against
+    // the grid and has to agree with it about what a color is. One home
+    // for the sidebar, the title bar and the Settings window, which all
+    // turn terminal colors into AppKit ones.
+    inline NSColor* nsColorFromTerminalColor(Color color, CGFloat alpha = 1.0) {
+        return [NSColor colorWithSRGBRed:color.red / 255.0 green:color.green / 255.0 blue:color.blue / 255.0 alpha:alpha];
+    }
+
+    // The layered surface's numbers, shared with the Settings window
+    // (ui_settings.mm), which draws the same two layers for its own panel.
+    //
+    // How far the panel sits from the terminal's own background: six
+    // percent of the foreground mixed into it. Named once because S10
+    // spends it twice - as a mix when the window is opaque, and as the
+    // alpha of an overlay when it is not - and the two are the same
+    // panel only while they are the same number.
+    inline constexpr CGFloat sidebarPanelTint = 0.06;
+    // The layered window's flat selection, rounder than the glass pill:
+    // the mock's 10, beside a panel whose own corners are 12.
+    inline constexpr CGFloat sidebarLayeredPillRadius = 10;
+    // The panel's shadow on the surface and the hairline round its edge,
+    // the mock's `-10px 0 28px rgba(0,0,0,.28)` and 1px at 8%: CSS blur is
+    // twice Core Animation's shadowRadius.
+    inline constexpr CGFloat sidebarPanelShadowOpacity = 0.28;
+    inline constexpr CGFloat sidebarPanelShadowRadius = 14;
+    inline constexpr CGFloat sidebarPanelShadowOffset = -10;
+    inline constexpr CGFloat sidebarPanelEdgeAlpha = 0.08;
+
 }

@@ -41,6 +41,9 @@
 #include "ui_palette.h"
 #include "ui_sidebar_tabs.h"
 #include "quick_frame_store.h"
+#if defined(__APPLE__)
+    #include "ui_settings.h"
+#endif
 
 #include <lib/vterm/num.h>
 #include <lib/vterm/fatal.h>
@@ -1291,6 +1294,7 @@ int ApplicationImpl::run(int argc, char* argv[]) {
     createQuickAccessUi(*composer.pool, composer);
     // The command palette on Cmd+Shift+K, the same way (ui_palette.mm).
     createPaletteUi(*composer.pool, composer);
+    createSettingsUi(*composer.pool, composer);
     if (composer.opts->quick) {
         // The global hotkey that shows and hides the quick-terminal
         // window; wired up only when the window is actually behaving as

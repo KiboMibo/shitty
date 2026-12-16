@@ -87,7 +87,7 @@
     main := |*
         wschar+;
         nl => { if (!parser.onNewline()) { fbreak; } };
-        comment;
+        comment => { parser.onComment(); };
         '[' => { if (!parser.onPunct(TomlParser::Punct::BracketOpen, parser.ts, parser.te)) { fbreak; } };
         ']' => { if (!parser.onPunct(TomlParser::Punct::BracketClose, parser.ts, parser.te)) { fbreak; } };
         '{' => { if (!parser.onPunct(TomlParser::Punct::BraceOpen, parser.ts, parser.te)) { fbreak; } };
