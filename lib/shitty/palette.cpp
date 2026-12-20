@@ -20,10 +20,10 @@
 using namespace stl;
 
 namespace {
-    constexpr size_t sectionCount = 6;
+    constexpr size_t sectionCount = 7;
     constexpr size_t recentsKept = 8;
 
-    const char* const sectionTitles[sectionCount] = {"Bookmarks", "SSH Hosts", "Folders", "Apps", "Environments", "Actions"};
+    const char* const sectionTitles[sectionCount] = {"Bookmarks", "SSH Hosts", "Folders", "Apps", "Snippets", "Environments", "Actions"};
 
     size_t sectionOf(const PaletteItem& item) {
         switch (item.kind) {
@@ -36,12 +36,14 @@ namespace {
                 return 2;
             case PaletteKind::App:
                 return 3;
-            case PaletteKind::Env:
+            case PaletteKind::Snippet:
                 return 4;
-            case PaletteKind::Action:
+            case PaletteKind::Env:
                 return 5;
+            case PaletteKind::Action:
+                return 6;
         }
-        return 5;
+        return 6;
     }
 
     bool inMode(const PaletteItem& item, PaletteMode mode) {
@@ -298,7 +300,7 @@ void paletteQuery(const Vector<PaletteItem>& items, StringView text, const Vecto
         for (size_t at = 0; at < items.length(); ++at) {
             if (items[at].kind == PaletteKind::Action && items[at].action != PaletteAction::CloneUrl) {
                 if (!actions) {
-                    heading(out, sectionTitles[5]);
+                    heading(out, sectionTitles[6]);
                     actions = true;
                 }
                 itemRow(out, items[at], at, StringView());
@@ -597,6 +599,7 @@ void palettePlan(const PaletteItem& item, PaletteTarget target, StringView telep
             break;
         case PaletteKind::Bookmark:
         case PaletteKind::App:
+        case PaletteKind::Snippet:
             run << item.command;
             break;
         case PaletteKind::Folder:

@@ -216,7 +216,7 @@ namespace {
         {"rv", OptionKind::NoArg, "true", "false", "Reverse video"},
         {"saveLines", OptionKind::SepArg, nullptr, "50000", "Lines of scrollback history"},
         {"shell", OptionKind::SepArg, nullptr, nullptr, "Shell program to run"},
-        {"snippet", OptionKind::SepArg, nullptr, nullptr, "A named command snippet for the quick-access palette; name=command, repeat the CLI flag for more", false, "name=command"},
+        {"snippet", OptionKind::SepArg, nullptr, nullptr, "A named command snippet for the command palette; name=command, repeat the CLI flag for more", false, "name=command"},
         {"showWraps", OptionKind::NoArg, "true", "false", "Show wrap marks at right margin"},
         {"title", OptionKind::SepArg, nullptr, nullptr, "Window title"},
         {"titleFallback", OptionKind::SepArg, nullptr, "process", "Title when the app sets none: process or none"},

@@ -836,7 +836,6 @@ if darwin:
     all_libshitty_sources.append("$(S)/lib/shitty/ui_csd_tabs.mm")
     all_libshitty_sources.append("$(S)/lib/shitty/ui_quick_hotkey.mm")
     all_libshitty_sources.append("$(S)/lib/shitty/ui_sidebar_tabs.mm")
-    all_libshitty_sources.append("$(S)/lib/shitty/ui_quick_access.mm")
     all_libshitty_sources.append("$(S)/lib/shitty/ui_palette.mm")
     all_libshitty_sources.append("$(S)/lib/shitty/settings_store.mm")
     all_libshitty_sources.append("$(S)/lib/shitty/ui_settings.mm")

@@ -283,6 +283,33 @@ STD_TEST_SUITE(Palette) {
         STD_INSIST(StringView(plan.typed) == StringView(u8"cd '/h/p' && lazygit"));
     }
 
+    // Snippets are their own section in All mode, searched like the rest;
+    // ! stays apps-only. The command is shell text: run as-is, typed as-is.
+    STD_TEST(SnippetsAreSectionedAndPlanned) {
+        Vector<PaletteItem> items;
+        items.pushBack(item(PaletteKind::App, "htop", "app:htop"));
+        PaletteItem snippet = item(PaletteKind::Snippet, "k9s-dev", "snippet:k9s-dev");
+        snippet.subtitle = StringView(u8"k9s -n dev");
+        snippet.command = StringView(u8"k9s -n dev");
+        items.pushBack(snippet);
+        items.pushBack(item(PaletteKind::Env, "prod-eu", "env:prod-eu"));
+        const Vector<StringView> recents;
+        Vector<PaletteRow> rows;
+        StringBuilder text;
+        paletteQuery(items, StringView(u8"k9s"), recents, rows);
+        render(rows, text);
+        STD_INSIST(StringView(text) == StringView(u8"[Snippets] k9s-dev"));
+        // Apps mode excludes snippets: ! is still apps only.
+        paletteQuery(items, StringView(u8"!k9s"), recents, rows);
+        render(rows, text);
+        STD_INSIST(StringView(text).empty());
+        PalettePlan plan;
+        palettePlan(snippet, PaletteTarget::NewTab, StringView(), plan);
+        STD_INSIST(StringView(plan.command) == StringView(u8"k9s -n dev"));
+        palettePlan(snippet, PaletteTarget::CurrentTab, StringView(), plan);
+        STD_INSIST(StringView(plan.typed) == StringView(u8"k9s -n dev") && StringView(plan.command).empty());
+    }
+
     // In / mode a path lists the directories it starts, files and hidden
     // ones left out, and Tab completes to what they share.
     STD_TEST(APathListsAndCompletesDirectories) {

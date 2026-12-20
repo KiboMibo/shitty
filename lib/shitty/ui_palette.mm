@@ -20,6 +20,7 @@
 #include <std/str/view.h>
 
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -30,7 +31,7 @@ namespace {
 }
 
 // The palette's field: an ordinary text field, first responder while the
-// palette is up. Its chords - Cmd+Return, Cmd+B, Cmd+Shift+K and the editing
+// palette is up. Its chords - Cmd+Return, Cmd+B, Cmd+K and the editing
 // ones, for want of an Edit menu - are answered here.
 @interface TerminalPaletteField: NSTextField {
     @public
@@ -92,6 +93,8 @@ namespace {
                 return @"folder";
             case PaletteKind::App:
                 return @"square.grid.2x2";
+            case PaletteKind::Snippet:
+                return @"command";
             case PaletteKind::Env:
                 return @"key";
             case PaletteKind::Action:
@@ -128,6 +131,7 @@ namespace {
         NSResponder* previous = nil;
         CGFloat scroll = 0;
         bool closing = false;
+        id keyMonitor = nil;
     };
 
     void CallPalette::onListen(void*) {
@@ -224,6 +228,21 @@ namespace {
         previous = [window.firstResponder retain];
         session.open();
         [window makeFirstResponder:field];
+        // The palette view sits above the content view, outside the window's
+        // performKeyEquivalent descent, so the field never sees cmd+k as a key
+        // equivalent or a key-down. A local monitor catches the toggle chord
+        // while the palette is up, whatever holds focus.
+        keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent*(NSEvent* event) {
+            const NSEventModifierFlags flags = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+            // The physical K key, not its layout-mapped character: cmd+k toggles
+            // on any keyboard layout, as the input binding does. Shift+cmd+k is
+            // left to the program, exactly as the binding leaves it.
+            if ((flags & NSEventModifierFlagCommand) != 0 && (flags & NSEventModifierFlagShift) == 0 && event.keyCode == kVK_ANSI_K) {
+                close();
+                return nil;
+            }
+            return event;
+        }];
     }
 
     void PaletteUi::close() {
@@ -231,6 +250,10 @@ namespace {
             return;
         }
         closing = true;
+        if (keyMonitor != nil) {
+            [NSEvent removeMonitor:keyMonitor];
+            keyMonitor = nil;
+        }
         session.close();
         NSWindow* const window = view.window;
         // The keys back to whatever had them - the terminal.
@@ -299,7 +322,7 @@ namespace {
         owner->session.bookmarkPicked();
         return YES;
     }
-    if ([key isEqualToString:@"k"] && (flags & NSEventModifierFlagShift) != 0) {
+    if ([key isEqualToString:@"k"]) {
         owner->close();
         return YES;
     }
@@ -359,7 +382,11 @@ namespace {
         return YES;
     }
     if (command == @selector(insertNewline:) || command == @selector(insertNewlineIgnoringFieldEditor:)) {
-        owner->pick((flags & NSEventModifierFlagOption) != 0 ? PaletteTarget::CurrentTab : PaletteTarget::NewTab);
+        const PaletteItem* const picked = owner->session.item(owner->session.selected());
+        const bool shift = (flags & NSEventModifierFlagShift) != 0;
+        owner->pick(shift && picked != nullptr && picked->kind == PaletteKind::Snippet
+            ? PaletteTarget::Paste
+            : (flags & NSEventModifierFlagOption) != 0 ? PaletteTarget::CurrentTab : PaletteTarget::NewTab);
         return YES;
     }
     return NO;
@@ -590,7 +617,7 @@ namespace {
     const CGFloat fy = h - PaletteMetrics::footer;
     [rule setFill];
     NSRectFill(NSMakeRect(0, fy, w, 1));
-    NSString* const keys[][2] = {{@"↵", @"new tab"}, {@"⌥↵", @"this tab"}, {@"⌘B", @"bookmark"}, {@"⇥", @"complete"}, {@"esc", @""}};
+    NSString* const keys[][2] = {{@"↵", @"new tab"}, {@"⌥↵", @"this tab"}, {@"⇧↵", @"paste snippet"}, {@"⌘B", @"bookmark"}, {@"⇥", @"complete"}, {@"esc", @""}};
     CGFloat hx = 14;
     for (const auto& hint : keys) {
         NSDictionary* const attributes = @{NSFontAttributeName: subFont, NSForegroundColorAttributeName: dim};

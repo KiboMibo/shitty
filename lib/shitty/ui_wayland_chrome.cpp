@@ -1433,6 +1433,8 @@ namespace {
                 return folderGlyph;
             case PaletteKind::App:
                 return appGlyph;
+            case PaletteKind::Snippet:
+                return terminalGlyph;
             case PaletteKind::Env:
                 return keyGlyph;
             case PaletteKind::Action:
@@ -1670,7 +1672,7 @@ void WaylandChrome::drawPalette() {
         const char* key;
         const char* what;
     };
-    const Hint hints[] = {{"\xe2\x86\xb5", "new tab"}, {"Alt+\xe2\x86\xb5", "this tab"}, {"Ctrl+B", "bookmark"}, {"Tab", "complete"}, {"Esc", ""}};
+    const Hint hints[] = {{"\xe2\x86\xb5", "new tab"}, {"Alt+\xe2\x86\xb5", "this tab"}, {"Shift+\xe2\x86\xb5", "paste snippet"}, {"Ctrl+B", "bookmark"}, {"Tab", "complete"}, {"Esc", ""}};
     float hx = 14;
     for (const Hint& hint : hints) {
         const StringView key(hint.key);
@@ -1702,12 +1704,18 @@ void WaylandChrome::paletteKey(const plt::KeyInput& key) {
         case plt::InputKey::Tab:
             palette.complete();
             return;
-        case plt::InputKey::Enter:
-            if (palette.pick(alt ? PaletteTarget::CurrentTab : PaletteTarget::NewTab)) {
+        case plt::InputKey::Enter: {
+            const bool shift = (key.modifiers & plt::InputShift) != 0;
+            const PaletteItem* const picked = palette.item(palette.selected());
+            const PaletteTarget target = shift && picked != nullptr && picked->kind == PaletteKind::Snippet
+                ? PaletteTarget::Paste
+                : alt ? PaletteTarget::CurrentTab : PaletteTarget::NewTab;
+            if (palette.pick(target)) {
                 closePalette();
                 composer.window->requestFrame();
             }
             return;
+        }
         default:
             break;
     }
