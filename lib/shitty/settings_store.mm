@@ -91,7 +91,6 @@ const SettingRow settingRows[] = {
     {u8"Behavior", u8"kittyCtrlBaseLayout"},
     {u8"Behavior", u8"saveLines"},
     {u8"Behavior", u8"remap"},
-    {u8"Behavior", u8"snippet"},
     {u8"Behavior", u8"uriScheme"},
     {u8"Behavior", u8"allowOsc52Read"},
     {u8"Behavior", u8"allowWindowOps"},
@@ -101,6 +100,8 @@ const SettingRow settingRows[] = {
     {u8"Behavior", u8"cloneDirectory"},
     {u8"Behavior", u8"teleportLogin"},
     {u8"Behavior", u8"dump"},
+
+    {u8"Snippets", u8"snippet"},
 
     {u8"Quick Terminal", u8"quick"},
     {u8"Quick Terminal", u8"quickHotkey"},
