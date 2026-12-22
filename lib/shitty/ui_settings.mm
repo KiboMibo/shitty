@@ -8,6 +8,7 @@
 
 #if defined(__APPLE__)
 
+#include "command_snippet.h"
 #include "composer.h"
 #include "configuration.h"
 #include "options.h"
@@ -226,6 +227,7 @@ namespace {
             {@"Appearance", @"paintbrush"},
             {@"Window & Tabs", @"macwindow"},
             {@"Behavior", @"slider.horizontal.3"},
+            {@"Snippets", @"text.alignleft"},
             {@"Quick Terminal", @"terminal"},
             {@"Palette", @"paintpalette"},
             {@"Other", @"gearshape"},
@@ -353,6 +355,30 @@ namespace {
 - (void)restore;
 @end
 
+@interface TerminalSettingsSnippetsRow: TerminalSettingsRow <NSTableViewDataSource, NSTableViewDelegate> {
+    @public
+    NSTableView* table;
+    NSScrollView* tableBox;
+    NSTextField* noSnippets;
+    NSButton* add;
+    NSButton* edit;
+    NSButton* remove;
+    NSTextField* nameLabel;
+    NSTextField* commandLabel;
+    NSTextField* commandField;
+    NSButton* save;
+    NSButton* cancel;
+    @private
+    NSArray<NSArray<NSString*>*>* snippets;
+    NSInteger editingIndex;
+    BOOL editable;
+    NSTextView* textEditor;
+    unsigned editorOptions;
+}
+- (BOOL)matchesOptions;
+- (NSString*)valueReplacingAtIndex:(NSInteger)index with:(NSString*)entry;
+@end
+
 @interface TerminalSettingsController: NSObject <NSWindowDelegate, NSSearchFieldDelegate, NSTableViewDataSource, NSTableViewDelegate> {
     @public
     Composer* composer;
@@ -415,6 +441,7 @@ namespace {
 - (void)refreshRow:(TerminalSettingsRow*)row;
 - (void)submit:(TerminalSettingsRow*)row value:(NSString*)value typed:(BOOL)typed;
 - (void)error:(NSString*)message row:(TerminalSettingsRow*)row typed:(BOOL)typed;
+- (void)deleteSnippet:(NSButton*)sender;
 @end
 
 namespace {
@@ -1703,6 +1730,344 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
 
 @end
 
+@implementation TerminalSettingsSnippetsRow
+
+- (void)dealloc {
+    [self restoreTextEditor];
+    [snippets release];
+    [super dealloc];
+}
+
+- (void)build:(SettingValue)type {
+    kind = type.kind;
+    title = label(self, @"Snippets", [NSFont systemFontOfSize:13 weight:NSFontWeightMedium], NSColor.labelColor);
+    title.toolTip = @"snippet — Named commands in the command palette";
+    summary = label(self, @"Named commands for ⌘K. Saving never runs a command.", [NSFont systemFontOfSize:11.5], NSColor.secondaryLabelColor);
+    summary.maximumNumberOfLines = 2;
+    summary.cell.usesSingleLineMode = NO;
+    summary.lineBreakMode = NSLineBreakByWordWrapping;
+    note = label(self, @"", [NSFont systemFontOfSize:11], NSColor.secondaryLabelColor);
+    note.maximumNumberOfLines = 3;
+    note.cell.usesSingleLineMode = NO;
+    note.lineBreakMode = NSLineBreakByWordWrapping;
+
+    tableBox = [[[NSScrollView alloc] initWithFrame:NSZeroRect] autorelease];
+    tableBox.borderType = NSBezelBorder;
+    tableBox.hasVerticalScroller = YES;
+    table = [[[NSTableView alloc] initWithFrame:NSZeroRect] autorelease];
+    table.style = NSTableViewStylePlain;
+    table.rowHeight = 28;
+    table.usesAlternatingRowBackgroundColors = YES;
+    table.allowsMultipleSelection = NO;
+    table.backgroundColor = NSColor.controlBackgroundColor;
+    table.dataSource = self;
+    table.delegate = self;
+    table.target = self;
+    table.doubleAction = @selector(beginEditing:);
+    for (NSString* name in @[@"Name", @"Command"]) {
+        NSTableColumn* column = [[[NSTableColumn alloc] initWithIdentifier:name] autorelease];
+        column.title = name;
+        column.editable = NO;
+        column.resizingMask = NSTableColumnAutoresizingMask;
+        [table addTableColumn:column];
+    }
+    describe(table, @"Snippets", @"Choose a snippet with the arrow keys, then use Edit or Delete. Save or Cancel an edit before choosing another snippet.");
+    tableBox.documentView = table;
+    [self addSubview:tableBox];
+    noSnippets = label(self, @"No snippets yet. Choose Add to create one.", [NSFont systemFontOfSize:12], NSColor.secondaryLabelColor);
+    noSnippets.alignment = NSTextAlignmentCenter;
+    noSnippets.maximumNumberOfLines = 2;
+    noSnippets.cell.usesSingleLineMode = NO;
+    noSnippets.lineBreakMode = NSLineBreakByWordWrapping;
+
+    add = [NSButton buttonWithTitle:@"Add…" target:self action:@selector(beginEditing:)];
+    edit = [NSButton buttonWithTitle:@"Edit…" target:self action:@selector(beginEditing:)];
+    remove = [NSButton buttonWithTitle:@"Delete…" target:controller action:@selector(deleteSnippet:)];
+    save = [NSButton buttonWithTitle:@"Save" target:self action:@selector(finishEditing:)];
+    cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelEditing:)];
+    save.keyEquivalent = @"\r";
+    cancel.keyEquivalent = @"\x1b";
+    for (NSButton* button in @[add, edit, remove, save, cancel]) {
+        button.bezelStyle = NSBezelStyleRounded;
+        button.focusRingType = NSFocusRingTypeExterior;
+        [self addSubview:button];
+    }
+    describe(add, @"Add snippet", @"Create a named command without running it");
+    describe(edit, @"Edit snippet", @"Edit the selected snippet");
+    describe(remove, @"Delete snippet", @"Ask before deleting the selected snippet");
+    describe(save, @"Save snippet", @"Save without running the command. Return or Command-Return to save.");
+    describe(cancel, @"Cancel snippet edit", @"Discard this edit without changing the configuration. Escape to cancel.");
+
+    nameLabel = label(self, @"Name", [NSFont systemFontOfSize:12 weight:NSFontWeightMedium], NSColor.labelColor);
+    commandLabel = label(self, @"Command", [NSFont systemFontOfSize:12 weight:NSFontWeightMedium], NSColor.labelColor);
+    field = [NSTextField textFieldWithString:@""];
+    commandField = [NSTextField textFieldWithString:@""];
+    for (NSTextField* input in @[field, commandField]) {
+        input.delegate = self;
+        input.target = self;
+        input.action = @selector(finishEditing:);
+        input.cell.sendsActionOnEndEditing = NO;
+        input.cell.usesSingleLineMode = YES;
+        input.cell.scrollable = YES;
+        input.cell.allowsUndo = YES;
+        input.bezelStyle = NSTextFieldRoundedBezel;
+        input.focusRingType = NSFocusRingTypeExterior;
+        [self addSubview:input];
+    }
+    field.font = [NSFont systemFontOfSize:13];
+    commandField.font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
+    describe(field, @"Snippet name", @"Required. No equals sign or ASCII control characters.");
+    describe(commandField, @"Snippet command", @"A nonempty single-line command. Tabs are allowed. Saving does not run it.");
+}
+
+- (BOOL)matchesOptions {
+    const auto& current = controller->composer->opts->snippets;
+    if (current.length() != snippets.count) {
+        return NO;
+    }
+    for (NSUInteger i = 0; i < snippets.count; ++i) {
+        if (current[i].name != utf8(snippets[i][0]) || current[i].command != utf8(snippets[i][1])) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+- (void)updateButtons {
+    const BOOL draft = dirty || invalid;
+    const BOOL selected = table.selectedRow >= 0;
+    add.enabled = editable && !draft;
+    edit.enabled = remove.enabled = add.enabled && selected;
+    save.enabled = editable && draft;
+    cancel.enabled = draft;
+    nameLabel.hidden = field.hidden = commandLabel.hidden = commandField.hidden = save.hidden = cancel.hidden = !draft;
+}
+
+- (void)showValue:(StringView)value readOnly:(StringView)reason locked:(BOOL)locked restart:(BOOL)restart {
+    const BOOL draft = dirty || invalid;
+    if (!draft) {
+        [field abortEditing];
+        [commandField abortEditing];
+        field.stringValue = commandField.stringValue = @"";
+        NSMutableArray* current = [NSMutableArray arrayWithCapacity:controller->composer->opts->snippets.length()];
+        for (const auto& snippet : controller->composer->opts->snippets) {
+            [current addObject:@[text(snippet.name), text(snippet.command)]];
+        }
+        [snippets release];
+        snippets = [current copy];
+        const NSInteger selected = table.selectedRow;
+        [table reloadData];
+        if (selected >= 0 && snippets.count) {
+            [table selectRowIndexes:[NSIndexSet indexSetWithIndex:min<NSUInteger>((NSUInteger)selected, snippets.count - 1)] byExtendingSelection:NO];
+        }
+    }
+    const BOOL stale = ![self matchesOptions];
+    if (draft && stale) {
+        invalid = YES;
+        note.stringValue = note.toolTip = @"Snippets changed. Cancel this edit and try again.";
+    }
+    // Legacy names can contain newlines; the existing list writer cannot
+    // round-trip those as individual entries. Never split a neighbour apart.
+    for (const auto& snippet : controller->composer->opts->snippets) {
+        if (snippet.name.memChr('\n') || snippet.name.memChr('\r')) {
+            reason = u8"Edit this multiline list in the config file";
+            break;
+        }
+    }
+    if (!draft && stale) {
+        reason = u8"Edit snippets with invalid UTF-8 in the config file";
+    }
+    if (!invalid) {
+        note.stringValue = note.toolTip = text(reason);
+    }
+    note.hidden = note.stringValue.length == 0;
+    note.textColor = invalid ? NSColor.systemRedColor : NSColor.secondaryLabelColor;
+    editable = !locked && reason.empty() && !stale;
+    noSnippets.hidden = snippets.count != 0;
+    [self updateButtons];
+}
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView {
+    return snippets.count;
+}
+
+- (NSView*)tableView:(NSTableView*)tableView viewForTableColumn:(NSTableColumn*)column row:(NSInteger)index {
+    NSTableCellView* cell = [tableView makeViewWithIdentifier:column.identifier owner:self];
+    if (!cell) {
+        cell = [[[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, tableView.rowHeight)] autorelease];
+        cell.identifier = column.identifier;
+        cell.textField = label(cell, @"", [column.identifier isEqualToString:@"Command"]
+            ? [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular] : [NSFont systemFontOfSize:12], NSColor.labelColor);
+        cell.textField.frame = NSMakeRect(6, 5, max<CGFloat>(0, column.width - 12), 18);
+        cell.textField.autoresizingMask = NSViewWidthSizable;
+    }
+    NSString* value = snippets[(NSUInteger)index][[column.identifier isEqualToString:@"Name"] ? 0 : 1];
+    cell.textField.stringValue = value;
+    cell.textField.toolTip = value;
+    return cell;
+}
+
+- (BOOL)selectionShouldChangeInTableView:(NSTableView*)tableView {
+    return !dirty && !invalid;
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification*)notification {
+    [self updateButtons];
+    if (!controller->busy && controller->shown) {
+        [controller arrange];
+    }
+}
+
+- (void)beginEditing:(id)sender {
+    if (controller->busy || !controller->shown || !editable || dirty || invalid) {
+        return;
+    }
+    editingIndex = sender == add ? -1 : table.selectedRow;
+    if (sender != add && editingIndex < 0) {
+        return;
+    }
+    field.stringValue = editingIndex < 0 ? @"" : snippets[(NSUInteger)editingIndex][0];
+    commandField.stringValue = editingIndex < 0 ? @"" : snippets[(NSUInteger)editingIndex][1];
+    dirty = YES;
+    [controller refreshRow:self];
+    [field scrollRectToVisible:field.bounds];
+    [self.window makeFirstResponder:field];
+    [field selectText:self];
+}
+
+- (NSString*)valueReplacingAtIndex:(NSInteger)index with:(NSString*)entry {
+    StringBuilder value;
+    for (NSUInteger i = 0; i < snippets.count; ++i) {
+        if ((NSInteger)i == index && !entry) {
+            continue;
+        }
+        if (!value.empty()) {
+            value << StringView(u8"\n");
+        }
+        if ((NSInteger)i == index) {
+            value << utf8(entry);
+        } else {
+            value << utf8(snippets[i][0]) << StringView(u8"=") << utf8(snippets[i][1]);
+        }
+    }
+    if (index < 0 && entry) {
+        if (!value.empty()) {
+            value << StringView(u8"\n");
+        }
+        value << utf8(entry);
+    }
+    return text(value);
+}
+
+- (void)finishEditing:(id)sender {
+    if (controller->busy || !controller->shown || !save.enabled || (!dirty && !invalid)) {
+        return;
+    }
+    NSString* name = field.currentEditor.string ?: field.stringValue;
+    NSString* command = commandField.currentEditor.string ?: commandField.stringValue;
+    NSString* problem = nil;
+    if (!name.UTF8String || !command.UTF8String) {
+        problem = @"Enter valid UTF-8 text.";
+    } else if (utf8(name).stripSpace().empty()) {
+        problem = @"Name: Enter a name.";
+    } else {
+        for (const u8 byte : utf8(name)) {
+            if (byte == '=' || byte < 0x20 || byte == 0x7f) {
+                problem = @"Name: No equals sign or ASCII control characters.";
+                break;
+            }
+        }
+    }
+    NSString* entry = [NSString stringWithFormat:@"%@=%@", name, command];
+    StringView parsedName, parsedCommand;
+    if (!problem && !parseSnippet(utf8(entry), parsedName, parsedCommand)) {
+        problem = @"Command: Enter a nonempty single-line command without control characters (tabs are allowed).";
+    }
+    if (problem) {
+        [controller error:problem row:self typed:YES];
+        return;
+    }
+    [controller submit:self value:[self valueReplacingAtIndex:editingIndex with:entry] typed:YES];
+}
+
+- (void)controlTextDidBeginEditing:(NSNotification*)notification {
+    textEditor = [(NSTextView*)((NSTextField*)notification.object).currentEditor retain];
+    editorOptions = (textEditor.automaticQuoteSubstitutionEnabled ? 1u : 0u) |
+        (textEditor.automaticDashSubstitutionEnabled ? 2u : 0u) |
+        (textEditor.automaticTextReplacementEnabled ? 4u : 0u) |
+        (textEditor.automaticSpellingCorrectionEnabled ? 8u : 0u) |
+        (textEditor.smartInsertDeleteEnabled ? 16u : 0u);
+    textEditor.automaticQuoteSubstitutionEnabled = NO;
+    textEditor.automaticDashSubstitutionEnabled = NO;
+    textEditor.automaticTextReplacementEnabled = NO;
+    textEditor.automaticSpellingCorrectionEnabled = NO;
+    textEditor.smartInsertDeleteEnabled = NO;
+}
+
+- (void)restoreTextEditor {
+    // The field editor is shared with the other Settings controls.
+    textEditor.automaticQuoteSubstitutionEnabled = (editorOptions & 1u) != 0;
+    textEditor.automaticDashSubstitutionEnabled = (editorOptions & 2u) != 0;
+    textEditor.automaticTextReplacementEnabled = (editorOptions & 4u) != 0;
+    textEditor.automaticSpellingCorrectionEnabled = (editorOptions & 8u) != 0;
+    textEditor.smartInsertDeleteEnabled = (editorOptions & 16u) != 0;
+    [textEditor release];
+    textEditor = nil;
+}
+
+// Unlike ordinary Settings fields, this editor commits only through Save.
+- (void)controlTextDidEndEditing:(NSNotification*)notification {
+    [self restoreTextEditor];
+}
+
+- (void)cancelEditing:(id)sender {
+    [self restore];
+}
+
+- (void)restore {
+    [field abortEditing];
+    [commandField abortEditing];
+    [super restore];
+    if (!self.hidden) {
+        [self.window makeFirstResponder:table];
+    }
+}
+
+- (CGFloat)placeAt:(CGFloat)y x:(CGFloat)x width:(CGFloat)width showSeparator:(BOOL)showSeparator {
+    const CGFloat left = 14;
+    const CGFloat W = width - left * 2;
+    title.frame = NSMakeRect(left, 12, W, 18);
+    summary.frame = NSMakeRect(left, 36, W, 32);
+    const CGFloat tableH = min<CGFloat>(226, max<CGFloat>(114, (snippets.count + 1) * 28 + 2));
+    tableBox.frame = NSMakeRect(left, 76, W, tableH);
+    table.tableColumns[0].width = max<CGFloat>(88, floor(tableBox.contentSize.width * 0.32));
+    table.tableColumns[1].width = max<CGFloat>(88, tableBox.contentSize.width - table.tableColumns[0].width);
+    noSnippets.frame = NSMakeRect(left + 8, 76 + floor(tableH / 2), W - 16, 32);
+    CGFloat top = 76 + tableH + 8;
+    add.frame = NSMakeRect(left, top, 76, 28);
+    edit.frame = NSMakeRect(left + 82, top, 76, 28);
+    remove.frame = NSMakeRect(left + 164, top, 88, 28);
+    top += 36;
+    if (!note.hidden) {
+        const CGFloat H = ceil([note.cell cellSizeForBounds:NSMakeRect(0, 0, W, CGFLOAT_MAX)].height);
+        note.frame = NSMakeRect(left, top, W, H);
+        top += H + 8;
+    }
+    if (dirty || invalid) {
+        nameLabel.frame = NSMakeRect(left, top, W, 18);
+        field.frame = NSMakeRect(left, top + 22, W, 26);
+        commandLabel.frame = NSMakeRect(left, top + 58, W, 18);
+        commandField.frame = NSMakeRect(left, top + 80, W, 26);
+        save.frame = NSMakeRect(width - left - 164, top + 118, 78, 28);
+        cancel.frame = NSMakeRect(width - left - 80, top + 118, 80, 28);
+        top += 154;
+    }
+    self.frame = NSMakeRect(x, y, width, top + 4);
+    return y + self.frame.size.height;
+}
+
+@end
+
 @implementation TerminalSettingsController
 
 - (void)invalidate {
@@ -1725,6 +2090,15 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
         row->field.delegate = nil;
         row->list.delegate = nil;
         row->field.target = row->choice.target = row->reset.target = row->fontButton.target = nil;
+        if ([row isKindOfClass:TerminalSettingsSnippetsRow.class]) {
+            TerminalSettingsSnippetsRow* snippets = (TerminalSettingsSnippetsRow*)row;
+            snippets->table.delegate = nil;
+            snippets->table.dataSource = nil;
+            snippets->table.target = nil;
+            snippets->commandField.delegate = nil;
+            snippets->commandField.target = nil;
+            snippets->add.target = snippets->edit.target = snippets->remove.target = snippets->save.target = snippets->cancel.target = nil;
+        }
         [row deactivateColor];
         [row closeFontPopover];
     }
@@ -1915,7 +2289,8 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     cards = [NSMutableArray new];
     NSMutableDictionary<NSString*, TerminalSettingsRow*>* available = [NSMutableDictionary dictionaryWithCapacity:all.length()];
     for (const SettingInfo& info : all) {
-        TerminalSettingsRow* row = [[[TerminalSettingsRow alloc] initWithFrame:NSZeroRect] autorelease];
+        Class rowClass = info.key == u8"snippet" ? TerminalSettingsSnippetsRow.class : TerminalSettingsRow.class;
+        TerminalSettingsRow* row = [[[rowClass alloc] initWithFrame:NSZeroRect] autorelease];
         row->info = info;
         row->controller = self;
         available[text(info.key)] = row;
@@ -2351,11 +2726,20 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
                     tail = control;
                 }
             };
-            include(row->field, row->field.enabled);
-            include(row->fontButton, row->fontButton.enabled);
-            include(row->list, row->list.editable);
-            include(row->choice, row->choice.enabled);
-            include(row->reset, row->reset.enabled);
+            if ([row isKindOfClass:TerminalSettingsSnippetsRow.class]) {
+                TerminalSettingsSnippetsRow* snippets = (TerminalSettingsSnippetsRow*)row;
+                NSControl* controls[] = {snippets->table, snippets->add, snippets->edit, snippets->remove,
+                    row->field, snippets->commandField, snippets->save, snippets->cancel};
+                for (NSControl* control : controls) {
+                    include(control, control.enabled && !control.hidden);
+                }
+            } else {
+                include(row->field, row->field.enabled);
+                include(row->fontButton, row->fontButton.enabled);
+                include(row->list, row->list.editable);
+                include(row->choice, row->choice.enabled);
+                include(row->reset, row->reset.enabled);
+            }
         }
         TerminalSettingsCard* card = cards[sec];
         card.hidden = NO;
@@ -2505,9 +2889,69 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
 }
 
 - (void)reloadSettings:(id)sender {
+    TerminalSettingsRow* draft = nil;
+    for (TerminalSettingsRow* row in rows) {
+        if ([row isKindOfClass:TerminalSettingsSnippetsRow.class] && (row->dirty || row->invalid)) {
+            draft = row;
+            break;
+        }
+    }
+    if (draft) {
+        NSAlert* alert = [[[NSAlert alloc] init] autorelease];
+        alert.messageText = @"Discard this snippet edit and reload?";
+        alert.informativeText = @"The unsaved name and command will be lost.";
+        [alert addButtonWithTitle:@"Keep Editing"];
+        [alert addButtonWithTitle:@"Discard and Reload"];
+        [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+            if (!shown) {
+                return;
+            }
+            closeAfterSheet = NO;
+            if (response == NSAlertSecondButtonReturn) {
+                draft->dirty = draft->invalid = NO;
+                [self reloadSettings:sender];
+            } else {
+                [self published];
+            }
+        }];
+        return;
+    }
     busy = YES;
     [window makeFirstResponder:nil];
     [self synchronize:Update::Reload];
+}
+
+- (void)deleteSnippet:(NSButton*)sender {
+    if (busy || !shown || window.attachedSheet || locked || !sender.enabled) {
+        return;
+    }
+    TerminalSettingsSnippetsRow* row = (TerminalSettingsSnippetsRow*)sender.superview;
+    const NSInteger index = row->table.selectedRow;
+    if (index < 0) {
+        return;
+    }
+    NSAlert* alert = [[[NSAlert alloc] init] autorelease];
+    alert.messageText = @"Delete this snippet?";
+    alert.informativeText = @"The selected snippet will be removed from the configuration. No command will run.";
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:@"Delete"];
+    [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+        // AppKit keeps the sheet attached during completion; submit must wait for detachment.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!shown) {
+                return;
+            }
+            const BOOL close = closeAfterSheet;
+            closeAfterSheet = NO;
+            if (response == NSAlertSecondButtonReturn) {
+                [self submit:row value:[row valueReplacingAtIndex:index with:nil] typed:NO];
+                if (close) {
+                    [window performClose:self];
+                }
+            }
+            [self published];
+        });
+    }];
 }
 
 - (void)error:(NSString*)message row:(TerminalSettingsRow*)row typed:(BOOL)typed {
@@ -2522,6 +2966,12 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
 }
 
 - (void)save:(TerminalSettingsRow*)row value:(NSString*)value typed:(BOOL)typed {
+    // Imports can publish a different list without changing the root file.
+    // An index is safe only while the list being edited still matches.
+    if ([row isKindOfClass:TerminalSettingsSnippetsRow.class] && ![(TerminalSettingsSnippetsRow*)row matchesOptions]) {
+        [self error:@"Snippets changed. Cancel this edit and try again." row:row typed:typed];
+        return;
+    }
     busy = YES;
     StringBuilder error;
     const StringView input = utf8(value);
@@ -2604,7 +3054,9 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
                         [window performClose:self];
                     }
                 } else {
-                    [row restore];
+                    if (![row isKindOfClass:TerminalSettingsSnippetsRow.class]) {
+                        [row restore];
+                    }
                     [self synchronize:Update::Published];
                 }
             }];

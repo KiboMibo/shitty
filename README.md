@@ -664,6 +664,13 @@ typed, it shows what was picked lately and the actions. A prefix narrows it:
   asks for a URL (`> clone https://…`) and clones it into `-cloneDirectory`
   (`~/Projects`), in a new tab that then stays in the clone.
 
+On macOS, open **Settings → Snippets** (`Cmd+,`) and choose **Add…**. Enter a
+**Name** and a single-line **Command**, then **Save**: it is available in
+`Cmd+K` immediately, without running it. Select a row to **Edit…** or
+**Delete…** (with confirmation); **Cancel** leaves the configuration unchanged.
+Names cannot contain `=` or control characters; commands may contain tabs,
+quotes, `$` and `=`. Changes use the same `snippet` config array shown above.
+
 `Return` opens the row in a new tab, `Option+Return` (`Alt+Return` on Linux) in
 the tab you are in — typed at its
 shell's prompt as `cd`, `ssh` or `export`, or in a new tab when a program is in
