@@ -112,7 +112,7 @@
           buildDirectory = ".build${sanitizerSuffix}";
         in
         stdenv.mkDerivation rec {
-          pname = "st-pt${sanitizerSuffix}";
+          pname = "st${sanitizerSuffix}";
           version = versionFromFlake;
 
           src = self;
@@ -172,15 +172,10 @@
           installPhase = ''
             runHook preInstall
             install -Dm755 ${buildDirectory}/st "$out/bin/st"
-            install -Dm755 ${buildDirectory}/pt "$out/bin/pt"
             install -Dm644 bin/st/shitty.desktop \
               "$out/share/applications/shitty.desktop"
-            install -Dm644 bin/pt/pretty.desktop \
-              "$out/share/applications/pretty.desktop"
             install -Dm644 bin/st/shitty.svg \
               "$out/share/icons/hicolor/scalable/apps/shitty.svg"
-            install -Dm644 bin/pt/pretty.svg \
-              "$out/share/icons/hicolor/scalable/apps/pretty.svg"
             runHook postInstall
           '';
 
@@ -188,7 +183,6 @@
           # puts that directory on the binary's RUNPATH.
           postFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
             addDriverRunpath "$out/bin/st"
-            addDriverRunpath "$out/bin/pt"
           '';
 
           meta = {
@@ -335,9 +329,9 @@
                 -B ${buildDirectory} \
                 -j "$NIX_BUILD_CORES" \
                 ${testPartitionArgs} \
-                st pt \
-                st_test pt_test \
-                st_test_prod_parser pt_test_prod_parser \
+                st \
+                st_test \
+                st_test_prod_parser \
                 unit_tests toml_dump \
                 example
               coverageDirectory="$PWD/.coverage"
@@ -349,11 +343,8 @@
               mkdir -p "$coverageDirectory"
               coverageBinaries=(
                 ./st
-                ./pt
                 ./st_test
-                ./pt_test
                 ./st_test_prod_parser
-                ./pt_test_prod_parser
                 ./unit_tests
                 ./toml_dump
                 ./example
@@ -509,7 +500,6 @@
         in
         {
           default = shitty;
-          pretty = shitty;
           shitty = shitty;
         }
       );
@@ -518,10 +508,6 @@
         default = {
           type = "app";
           program = "${self.packages.${system}.default}/bin/st";
-        };
-        pretty = {
-          type = "app";
-          program = "${self.packages.${system}.default}/bin/pt";
         };
         shitty = {
           type = "app";
@@ -596,7 +582,6 @@
 
       # Overlay so consumers can `pkgs.shitty` after importing the flake.
       overlays.default = final: prev: {
-        pretty = mkShitty final { };
         shitty = mkShitty final { };
       };
     };

@@ -17,15 +17,11 @@ struct Brand {
     virtual stl::StringView iconData() const = 0;
     // The brand's own example config file, embedded verbatim at build
     // time, which -printConfig writes to stdout. Empty for generic():
-    // the neutral brand ships no config file of its own, and embedding
-    // either real one there would put that brand's name into both
-    // binaries.
+    // the neutral brand ships no config file of its own.
     virtual stl::StringView exampleConfig() const = 0;
     // A default of the brand's own for `option`, in place of the one the
     // options table carries, or null for the table's. The command line and
-    // the config file override it like any default. On Linux st is the bare
-    // window - no tabs, panes or decorations - and pt the one with the tab
-    // list; everywhere else both brands take the table's defaults.
+    // the config file override it like any default.
     virtual const char* defaultFor(stl::StringView option) const;
 
     const char* identifierCString() const;

@@ -1,0 +1,88 @@
+name: macOS release
+
+# The macOS release button: builds st with the Homebrew toolchain and an empty
+# pkg-config directory (no optional backends, no Homebrew dylib links), verifies
+# the artifact, smoke-tests Metal through Cocoa, packages Shitty.app, and
+# publishes the release assets. macOS only - Linux release lives elsewhere.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: release tag
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos:
+    name: Build and publish macOS release
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the toolchain
+        run: |
+          brew install llvm ragel glslang spirv-cross librsvg
+          command -v pkg-config >/dev/null || brew install pkgconf
+
+      - name: Check the SDK has glass
+        run: |
+          version="$(xcrun --show-sdk-version)"
+          echo "SDK $version"
+          test "${version%%.*}" -ge 26
+
+      - name: Build Darwin binary
+        run: dev/build_brew_macos.sh
+
+      - name: Verify the Darwin binary
+        run: |
+          path=.build-darwin/st
+          file "$path"
+          file "$path" | grep -q 'Mach-O 64-bit executable arm64'
+          prefix="$(brew --prefix)"
+          if otool -L "$path" | grep -Fq "$prefix"; then
+            echo "release binary links Homebrew dylibs" >&2
+            otool -L "$path" >&2
+            exit 1
+          fi
+          "$path" -version | grep -q '^Shitty '
+
+      - name: Test Metal through Cocoa
+        run: |
+          python3 - .build-darwin/st <<'PY'
+          import subprocess
+          import sys
+
+          subprocess.run(
+              [
+                  sys.argv[1],
+                  "-geometry", "20x5",
+                  "-e", "/bin/sh", "-c",
+                  'printf "Metal Cocoa smoke\n"; sleep 2',
+              ],
+              check=True,
+              timeout=30,
+          )
+          PY
+
+      - name: Package Shitty.app
+        run: dev/package_darwin_apps.sh .build-darwin "$RUNNER_TEMP/darwin-app" "$RUNNER_TEMP/darwin-app-zip"
+
+      - name: Stage release assets
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-assets"
+          tar -czf "$RUNNER_TEMP/release-assets/shitty-darwin-arm64.tar.gz" -C .build-darwin st
+          cp "$RUNNER_TEMP/darwin-app-zip/Shitty.app.zip" "$RUNNER_TEMP/release-assets/"
+
+      - name: Publish release
+        run: |
+          gh release create "${{ inputs.tag }}" \
+            "$RUNNER_TEMP/release-assets/shitty-darwin-arm64.tar.gz" \
+            "$RUNNER_TEMP/release-assets/Shitty.app.zip" \
+            --title "${{ inputs.tag }}" --generate-notes --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

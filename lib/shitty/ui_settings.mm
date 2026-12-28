@@ -15,7 +15,6 @@
 #include "sidebar_rows.h"
 #include "terminal_colors.h"
 #include "toml.h"
-#include "window_chrome.h"
 
 #include <lib/vterm/listener.h>
 
@@ -52,6 +51,16 @@
 using namespace stl;
 
 namespace {
+    // Settings window layout in points. Formerly shared with the Wayland
+    // chrome via window_chrome.h (ChromeGeometry/ChromeMetrics, now deleted);
+    // the Settings window keeps its own copy.
+    constexpr CGFloat kSidebarWidth = 220;
+    constexpr CGFloat kPanelGap = 8;
+    constexpr CGFloat kPanelRadius = 12;
+    constexpr CGFloat kWindowRadius = 12;
+    constexpr CGFloat kHeaderHeight = 36;
+    constexpr CGFloat kListTop = 40;
+
     NSString* text(StringView value) {
         return [[[NSString alloc] initWithBytes:value.data() length:value.length() encoding:NSUTF8StringEncoding] autorelease] ?: @"";
     }
@@ -1796,9 +1805,8 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     // layout: full-window glass, a masked sidebar tint with the floating panel
     // cut out (plus shadow and hairline border), the panel's own glass, then
     // the interactive content views on top.
-    const ChromeGeometry geometry{};
     NSView* const frameView = content.superview;
-    windowGlass = settingsGlass(NSZeroRect, ChromeMetrics::windowRadius, YES);
+    windowGlass = settingsGlass(NSZeroRect, kWindowRadius, YES);
     surface = [[[NSView alloc] initWithFrame:NSZeroRect] autorelease];
     surface.wantsLayer = YES;
     hole = [CAShapeLayer layer];
@@ -1815,7 +1823,7 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     // Twice the hairline: the hole takes the inner half.
     edge.lineWidth = 2;
     [surface.layer addSublayer:edge];
-    panelGlass = settingsGlass(NSZeroRect, geometry.panelRadius, NO);
+    panelGlass = settingsGlass(NSZeroRect, kPanelRadius, NO);
     if (frameView) {
         [frameView addSubview:windowGlass positioned:NSWindowBelow relativeTo:content];
         [frameView addSubview:surface positioned:NSWindowBelow relativeTo:content];
@@ -1830,7 +1838,7 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     [content addSubview:leftGroup];
     panel = [[[NSView alloc] initWithFrame:NSZeroRect] autorelease];
     panel.wantsLayer = YES;
-    panel.layer.cornerRadius = geometry.panelRadius;
+    panel.layer.cornerRadius = kPanelRadius;
     panel.layer.masksToBounds = YES;
     [content addSubview:panel];
 
@@ -2118,13 +2126,12 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     NSView* const content = window.contentView;
     const CGFloat W = content.bounds.size.width;
     const CGFloat H = content.bounds.size.height;
-    const ChromeGeometry geometry{};
-    const CGFloat S = min<CGFloat>(geometry.sidebarWidth, max<CGFloat>(180, W - 560));
-    const CGFloat gap = geometry.panelGap;
-    const CGFloat radius = geometry.panelRadius;
+    const CGFloat S = min<CGFloat>(kSidebarWidth, max<CGFloat>(180, W - 560));
+    const CGFloat gap = kPanelGap;
+    const CGFloat radius = kPanelRadius;
     const NSRect panelFrame = NSMakeRect(S, gap, W - S - gap, H - 2 * gap);
     const CGFloat layoutMaxY = NSMaxY(window.contentLayoutRect);
-    const CGFloat underTitle = layoutMaxY > 0 ? H - layoutMaxY : ChromeMetrics::header;
+    const CGFloat underTitle = layoutMaxY > 0 ? H - layoutMaxY : kHeaderHeight;
 
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -2132,7 +2139,7 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     panel.frame = panelFrame;
     scroll.frame = panel.bounds;
 
-    const CGFloat searchTop = max<CGFloat>(ChromeMetrics::listTop + 2, underTitle + 8);
+    const CGFloat searchTop = max<CGFloat>(kListTop + 2, underTitle + 8);
     search.frame = NSMakeRect(12, H - searchTop - 28, S - 24, 28);
 
     footerRule.frame = NSMakeRect(12, 36, S - 24, 1);

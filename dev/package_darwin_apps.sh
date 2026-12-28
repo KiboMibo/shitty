@@ -3,7 +3,7 @@
 # MIT licensed
 # See the file LICENSE.MIT for the full license.
 #
-# Wraps dev/make_app.sh's output into one zip per brand for release. `ditto
+# Wraps dev/make_app.sh's output into a zip for release. `ditto
 # -c -k --keepParent` is the macOS-native way to zip a .app bundle: unlike
 # the `zip` tool, it preserves file permissions and symlinks and, crucially,
 # the ad-hoc code signature make_app.sh applies, so a downloaded zip unpacks
@@ -19,10 +19,10 @@ ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 "$ROOT_DIR/dev/make_app.sh" "$BIN_DIR" "$APP_DIR"
 
 mkdir -p "$ZIP_DIR"
-for NAME in Shitty Pretty; do
+for NAME in Shitty; do
     ZIP="$ZIP_DIR/$NAME.app.zip"
     rm -f "$ZIP"
     ditto -c -k --keepParent "$APP_DIR/$NAME.app" "$ZIP"
 done
 
-echo "packaged $ZIP_DIR/Shitty.app.zip and $ZIP_DIR/Pretty.app.zip"
+echo "packaged $ZIP_DIR/Shitty.app.zip"

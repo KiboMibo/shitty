@@ -1,0 +1,64 @@
+name: macOS CI
+
+# A macOS build of a pull request: compiles st and the test binaries, runs the
+# unit suites and the five architecture guards, and packages a Shitty.app
+# preview artifact to download and run. Publishes nothing - no tag, no release.
+# macos-26 so the SDK carries NSGlassEffectView (UI_SDK_MACOS_26); an older SDK
+# compiles every glass path out, which is the very thing a preview is for.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-ci:
+    name: macOS build, test and preview
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the toolchain
+        run: |
+          brew install llvm ragel glslang spirv-cross librsvg
+          command -v pkg-config >/dev/null || brew install pkgconf
+
+      - name: Check the SDK has glass
+        run: |
+          version="$(xcrun --show-sdk-version)"
+          echo "SDK $version"
+          test "${version%%.*}" -ge 26
+
+      - name: Build binaries, tests and guards
+        run: |
+          prefix="$(brew --prefix)"
+          export CC="$prefix/opt/llvm/bin/clang"
+          export CXX="$prefix/opt/llvm/bin/clang++"
+          export SDKROOT="$(xcrun --show-sdk-path)"
+          ./build st unit_tests pty_test_helper plt_unit_tests \
+            border_pixels_guard mouse_geometry_guard pane_grid_guard \
+            darwin_call_guard vterm_boundary
+
+      - name: Run plt unit tests
+        run: .build/ext/plt/plt_unit_tests < /dev/null
+
+      - name: Run unit tests
+        run: SHITTY_PTY_TEST_HELPER="$PWD/.build/pty_test_helper" .build/unit_tests < /dev/null
+
+      - name: Package Shitty.app preview
+        run: |
+          dev/package_darwin_apps.sh .build "$RUNNER_TEMP/darwin-app" "$RUNNER_TEMP/darwin-preview"
+          cp -L .build/st "$RUNNER_TEMP/darwin-preview/"
+
+      - name: Upload macOS preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: darwin-arm64-preview
+          path: ${{ runner.temp }}/darwin-preview/*
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

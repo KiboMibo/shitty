@@ -19,4 +19,4 @@ PC_DIR="$WORK/pkgconfig"
 mkdir "$PC_DIR"
 export PKG_CONFIG_LIBDIR="$PC_DIR"
 
-./build --target=aarch64-apple-darwin -B .build-darwin st pt
+./build --target=aarch64-apple-darwin -B .build-darwin st

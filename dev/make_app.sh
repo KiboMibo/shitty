@@ -3,7 +3,7 @@
 # MIT licensed
 # See the file LICENSE.MIT for the full license.
 #
-# Packages the already-built st/pt binaries into macOS .app bundles. Nothing
+# Packages the already-built st binary into a macOS .app bundle. Nothing
 # is compiled here; the binary is copied in as-is. platform_cocoa.mm already
 # runs a full NSApplication and sets the Dock icon at startup, but without a
 # bundle the menu bar shows argv[0] ("st") and there is no Info.plist to hang
@@ -14,7 +14,7 @@ BIN_DIR="${1:-.build}"
 OUT_DIR="${2:-.build-app}"
 VERSION="${3:-$(git describe --tags --always 2>/dev/null || echo 0.0.0)}"
 
-# The SVGs live under bin/st and bin/pt regardless of the caller's cwd.
+# The SVG lives under bin/st regardless of the caller's cwd.
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
 mkdir -p "$OUT_DIR"
@@ -129,6 +129,5 @@ EOF
 }
 
 make_bundle Shitty st shitty "$ROOT_DIR/bin/st/shitty.svg"
-make_bundle Pretty pt pretty "$ROOT_DIR/bin/pt/pretty.svg"
 
-echo "built $OUT_DIR/Shitty.app and $OUT_DIR/Pretty.app"
+echo "built $OUT_DIR/Shitty.app"
