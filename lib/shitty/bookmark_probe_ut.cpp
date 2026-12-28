@@ -83,8 +83,10 @@ namespace {
             // never reused, so it is the stable identity to track.
             thread_identifier_info_data_t info{};
             mach_msg_type_number_t infoCount = THREAD_IDENTIFIER_INFO_COUNT;
-            STD_INSIST(thread_info(list[at], THREAD_IDENTIFIER_INFO, (thread_info_t)(&info), &infoCount) == KERN_SUCCESS);
-            out.pushBack((u64)(info.thread_id));
+            if (thread_info(list[at], THREAD_IDENTIFIER_INFO, (thread_info_t)(&info), &infoCount) == KERN_SUCCESS) {
+                out.pushBack((u64)(info.thread_id));
+            }
+            mach_port_deallocate(mach_task_self(), list[at]);
         }
         vm_deallocate(mach_task_self(), (vm_address_t)list, count * sizeof(thread_act_t));
 #else
