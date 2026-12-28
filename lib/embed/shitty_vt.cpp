@@ -17,14 +17,17 @@
 #include <lib/vterm/cell_extra_store.h>
 
 #include <std/str/view.h>
+#include <std/str/hash.h>
 #include <std/ios/input.h>
 #include <std/ios/output.h>
 #include <std/lib/buffer.h>
+#include <std/lib/vector.h>
 #include <std/ptr/scoped.h>
 #include <std/mem/obj_pool.h>
 #include <std/mem/small_obj_allocator.h>
 
 #include <new>
+#include <stdio.h>
 #include <string.h>
 #include <plt/fiber.h>
 #include <plt/input.h>
@@ -61,6 +64,15 @@ struct shitty_vt {
     // application's doing, so no callback fires before shitty_vt_new
     // returns - and null for good when the embedder passed none.
     const shitty_vt_callbacks* callbacks = nullptr;
+    // The last title the core presented, captured even with no callback.
+    stl::Buffer title;
+    // Reusable RGBA scratch for shitty_vt_each_image.
+    stl::Buffer imagePixels;
+    // Bumped by every mutating entry point; readers never bump.
+    u64 gridGeneration = 1;
+    // The embedder color scheme mirror, re-applied after configChanged().
+    Color schemePalette[256]{};
+    Color schemeFg{}, schemeBg{}, schemeCursor{};
 };
 
 namespace {
@@ -333,6 +345,10 @@ bool EmbedHost::uriSchemeAllowed(StringView scheme) {
 }
 
 void EmbedHost::titleChanged(const VtermTitleChanged& event) {
+    // Captured before the forward: the getter answers even with no
+    // callback armed, and OSC 7 CWD titles route through here too.
+    vt.title.reset();
+    vt.title.append(event.title.data(), event.title.length());
     if (vt.callbacks != nullptr && vt.callbacks->title_changed != nullptr) {
         vt.callbacks->title_changed(vt.callbacks->user, (const uint8_t*)(event.title.data()), event.title.length());
     }
@@ -479,6 +495,29 @@ namespace {
         return update;
     }
 
+    // The terminal's own OSC color path: the set form updates the live
+    // TerminalColors and the query answers together, without the title
+    // and selection reset configChanged() would do. Set forms emit no
+    // reply.
+    static void feedColorOsc(shitty_vt* vt, int command, int index, Color c) {
+        char seq[64];
+        const int n = index >= 0
+            ? snprintf(seq, sizeof seq, "\x1b]%d;%d;rgb:%02x/%02x/%02x\x1b\\", command, index, c.red, c.green, c.blue)
+            : snprintf(seq, sizeof seq, "\x1b]%d;rgb:%02x/%02x/%02x\x1b\\", command, c.red, c.green, c.blue);
+        vt->terminal->feedPty(StringView((const u8*)seq, (size_t)n));
+    }
+
+    static Color unpack(uint32_t rgb) {
+        return Color{(u8)(rgb & 0xff), (u8)((rgb >> 8) & 0xff), (u8)((rgb >> 16) & 0xff), 0};
+    }
+
+    // Boost-style combine: the same pixels hash identically wherever the
+    // image sits, so a texture cache keyed on the id dedupes across
+    // frames and scrolls.
+    static u64 mixImageHash(u64 id, u64 hash) {
+        return id ^ (hash + 0x9e3779b97f4a7c15ULL + (id << 6) + (id >> 2));
+    }
+
     static u32 packAttributes(const TerminalCell& cell) {
         u32 attributes = 0;
         attributes |= cell.bold ? SHITTY_VT_ATTR_BOLD : 0;
@@ -512,7 +551,23 @@ namespace {
         return SHITTY_VT_COLOR_DIRECT;
     }
 
-    static void emitCell(shitty_vt* vt, const TerminalColors* colors, const TerminalCell& cell, u16 row, u16 column, shitty_vt_cell_fn fn, void* user) {
+    // The membership rule the product paints with
+    // (ReferenceRendererImpl::selected). The snapped selection rect is
+    // in view coordinates, so callers pass the view row they emit.
+    static bool cellSelected(const Rect& sel, int row, int column, bool wide) {
+        if (sel.empty()) {
+            return false;
+        }
+        const auto contains = [&](int x) {
+            if (sel.rectangular) {
+                return row >= sel.tl.y && row <= sel.br.y && x >= sel.tl.x && x < sel.br.x;
+            }
+            return (row > sel.tl.y && row < sel.br.y) || (row == sel.tl.y && x >= sel.tl.x && (row < sel.br.y || x < sel.br.x)) || (row == sel.br.y && x < sel.br.x && (row > sel.tl.y || x > sel.tl.x));
+        };
+        return contains(column) || (wide && contains(column + 1));
+    }
+
+    static void emitCell(shitty_vt* vt, const TerminalColors* colors, const TerminalCell& cell, u16 row, u16 column, const Rect* selection, int selRow, shitty_vt_cell_fn fn, void* user) {
         if (cell.dwidth_cont) {
             return;
         }
@@ -561,18 +616,25 @@ namespace {
             }
         }
         out.attributes = (u16)(packAttributes(cell));
+        if (selection != nullptr && cellSelected(*selection, selRow, column, cell.dwidth != 0)) {
+            out.attributes |= SHITTY_VT_ATTR_SELECTED;
+        }
+        // A live link's displayId is always at least 1.
+        if (cell.hasExtra() && extras->hyperlinkDisplayId(cell) != 0) {
+            out.attributes |= SHITTY_VT_ATTR_HYPERLINK;
+        }
         out.underline_style = (u8)(cell.underline_style);
         out.width = cell.dwidth ? 2 : 1;
         fn(user, row, column, &out);
     }
 
     // One row of cells, in the row's own columns.
-    static void emitRow(shitty_vt* vt, const TerminalColors* colors, const ScreenRowRef& source, u16 row, shitty_vt_cell_fn fn, void* user) {
+    static void emitRow(shitty_vt* vt, const TerminalColors* colors, const ScreenRowRef& source, u16 row, const Rect* selection, int selRow, shitty_vt_cell_fn fn, void* user) {
         if (source.cells == nullptr) {
             return;
         }
         for (u16 column = 0; column < vt->geometry.columns; ++column) {
-            emitCell(vt, colors, source.cells[column], row, column, fn, user);
+            emitCell(vt, colors, source.cells[column], row, column, selection, selRow, fn, user);
         }
     }
 
@@ -604,6 +666,16 @@ shitty_vt* shitty_vt_new(uint16_t columns, uint16_t rows, uint16_t save_lines, c
         // that ask for focus events learn of changes when the embedder
         // grows an input surface.
         vt->terminal->focus(true);
+        // Mirror the scheme the terminal was born with: configChanged()
+        // regenerates the palette from config, so a history-cap change
+        // re-applies this to keep the embedder scheme.
+        const TerminalUpdate* const born = currentUpdate(vt);
+        if (born != nullptr && born->colors != nullptr) {
+            memcpy(vt->schemePalette, born->colors->palette, sizeof vt->schemePalette);
+            vt->schemeFg = born->colors->defaultForeground;
+            vt->schemeBg = born->colors->defaultBackground;
+            vt->schemeCursor = born->cursor.color;
+        }
         // Armed last: construction publishes a reset title and a frame
         // request, and neither is the application speaking (issue 98).
         vt->callbacks = callbacks;
@@ -626,6 +698,7 @@ void shitty_vt_feed(shitty_vt* vt, const uint8_t* bytes, size_t len) {
         return;
     }
     vt->terminal->feedPty(StringView((const u8*)(bytes), len));
+    ++vt->gridGeneration;
 }
 
 void shitty_vt_resize(shitty_vt* vt, uint16_t columns, uint16_t rows) {
@@ -633,6 +706,7 @@ void shitty_vt_resize(shitty_vt* vt, uint16_t columns, uint16_t rows) {
         return;
     }
     vt->geometry.resize(columns, rows, vt->host);
+    ++vt->gridGeneration;
 }
 
 size_t shitty_vt_take_replies(shitty_vt* vt, uint8_t* out, size_t cap) {
@@ -649,17 +723,21 @@ void shitty_vt_each_cell(shitty_vt* vt, shitty_vt_cell_fn fn, void* user) {
     }
     Screen* const screen = update->shapes;
     for (u16 row = 0; row < vt->geometry.rows; ++row) {
-        emitRow(vt, update->colors, screen->viewRow(row), row, fn, user);
+        emitRow(vt, update->colors, screen->viewRow(row), row, &update->snappedSelection, row, fn, user);
     }
     vt->terminal->consume();
 }
 
 uint32_t shitty_vt_scroll(shitty_vt* vt, int32_t rows) {
-    return vt->terminal->scrollView(rows);
+    const u32 offset = vt->terminal->scrollView(rows);
+    ++vt->gridGeneration;
+    return offset;
 }
 
 uint32_t shitty_vt_scroll_to(shitty_vt* vt, uint32_t offset) {
-    return vt->terminal->scrollViewTo(offset);
+    const u32 result = vt->terminal->scrollViewTo(offset);
+    ++vt->gridGeneration;
+    return result;
 }
 
 uint32_t shitty_vt_scroll_offset(const shitty_vt* vt) {
@@ -706,7 +784,9 @@ void shitty_vt_row_cells(shitty_vt* vt, uint32_t index, shitty_vt_cell_fn fn, vo
     // the read is independent of where the user has scrolled.
     const i32 logical = (i32)(index) - (i32)(info.historyRows);
     const i32 view = logical + (i32)(info.viewOffset);
-    emitRow(vt, update->colors, screen->viewRow(view), (u16)(index), fn, user);
+    // The callback reports the index asked for; selection membership is
+    // measured in view coordinates, where the snapped rect lives.
+    emitRow(vt, update->colors, screen->viewRow(view), (u16)(index), &update->snappedSelection, view, fn, user);
     vt->terminal->consume();
 }
 
@@ -765,6 +845,17 @@ void shitty_vt_set_save_lines(shitty_vt* vt, uint16_t save_lines) {
     // The terminal re-reads the configuration and rebuilds whatever the
     // change invalidated, which for this setting is the primary screen.
     vt->terminal->configChanged();
+    // configChanged() regenerates the palette from config, which holds
+    // only the first 16 entries: re-apply the whole embedder scheme so a
+    // history-cap change does not silently drop it (the product's
+    // config-reload semantics).
+    for (size_t index = 0; index < 256; ++index) {
+        feedColorOsc(vt, 4, (int)index, vt->schemePalette[index]);
+    }
+    feedColorOsc(vt, 10, -1, vt->schemeFg);
+    feedColorOsc(vt, 11, -1, vt->schemeBg);
+    feedColorOsc(vt, 12, -1, vt->schemeCursor);
+    ++vt->gridGeneration;
 }
 
 namespace {
@@ -829,18 +920,23 @@ int shitty_vt_key(shitty_vt* vt, const shitty_vt_key_event* event) {
     input.layoutCodepoint = event->layout_codepoint;
     input.baseCodepoint = event->base_codepoint;
     input.shiftedCodepoint = event->shifted_codepoint;
-    return vt->terminal->key(input) ? 1 : 0;
+    const bool consumed = vt->terminal->key(input);
+    ++vt->gridGeneration;
+    return consumed ? 1 : 0;
 }
 
 int shitty_vt_text(shitty_vt* vt, uint32_t codepoint, uint16_t modifiers) {
     plt::TextInput input;
     input.codepoint = codepoint;
     input.modifiers = modifiers;
-    return vt->terminal->text(input) ? 1 : 0;
+    const bool consumed = vt->terminal->text(input);
+    ++vt->gridGeneration;
+    return consumed ? 1 : 0;
 }
 
 void shitty_vt_input_flush(shitty_vt* vt) {
     vt->terminal->flush();
+    ++vt->gridGeneration;
 }
 
 int shitty_vt_mouse_button(shitty_vt* vt, int button, int pressed, int32_t column, int32_t row, uint16_t modifiers, double time) {
@@ -850,29 +946,38 @@ int shitty_vt_mouse_button(shitty_vt* vt, int button, int pressed, int32_t colum
     plt::PointerButtonInput input;
     input.button = (plt::PointerButton)(button);
     input.pressed = pressed != 0;
-    input.pixelX = column;
-    input.pixelY = row;
+    // The core maps pixels to cells through the window's cell pixel size.
+    // The contract here is cell coordinates, so scale by it - identity at
+    // the 1x1 the facade is born with, correct at any size an embedder sets.
+    input.pixelX = column * vt->geometry.cellPixelWidth;
+    input.pixelY = row * vt->geometry.cellPixelHeight;
     input.modifiers = modifiers;
     input.time = time;
-    return vt->terminal->pointerButton(input) ? 1 : 0;
+    const bool consumed = vt->terminal->pointerButton(input);
+    ++vt->gridGeneration;
+    return consumed ? 1 : 0;
 }
 
 int shitty_vt_mouse_motion(shitty_vt* vt, int32_t column, int32_t row, uint16_t modifiers) {
     plt::PointerMotionInput input;
-    input.pixelX = column;
-    input.pixelY = row;
+    input.pixelX = column * vt->geometry.cellPixelWidth;
+    input.pixelY = row * vt->geometry.cellPixelHeight;
     input.modifiers = modifiers;
-    return vt->terminal->pointerMotion(input) ? 1 : 0;
+    const bool consumed = vt->terminal->pointerMotion(input);
+    ++vt->gridGeneration;
+    return consumed ? 1 : 0;
 }
 
 int shitty_vt_mouse_scroll(shitty_vt* vt, double dx, double dy, int32_t column, int32_t row, uint16_t modifiers) {
     plt::ScrollInput input;
     input.x = dx;
     input.y = dy;
-    input.pixelX = column;
-    input.pixelY = row;
+    input.pixelX = column * vt->geometry.cellPixelWidth;
+    input.pixelY = row * vt->geometry.cellPixelHeight;
     input.modifiers = modifiers;
-    return vt->terminal->scroll(input) ? 1 : 0;
+    const bool consumed = vt->terminal->scroll(input);
+    ++vt->gridGeneration;
+    return consumed ? 1 : 0;
 }
 
 void shitty_vt_paste(shitty_vt* vt, const uint8_t* bytes, size_t len) {
@@ -881,10 +986,12 @@ void shitty_vt_paste(shitty_vt* vt, const uint8_t* bytes, size_t len) {
     }
     PasteInput source((const u8*)(bytes), len);
     vt->terminal->dropText(source);
+    ++vt->gridGeneration;
 }
 
 void shitty_vt_focus(shitty_vt* vt, int focused) {
     vt->terminal->focus(focused != 0);
+    ++vt->gridGeneration;
 }
 
 void shitty_vt_preedit(shitty_vt* vt, const uint8_t* text, size_t len, int32_t cursor_begin, int32_t cursor_end) {
@@ -892,6 +999,7 @@ void shitty_vt_preedit(shitty_vt* vt, const uint8_t* text, size_t len, int32_t c
         return;
     }
     vt->terminal->preedit(StringView((const u8*)(text), len), cursor_begin, cursor_end);
+    ++vt->gridGeneration;
 }
 
 void shitty_vt_preedit_cells(shitty_vt* vt, shitty_vt_cell_fn fn, void* user) {
@@ -903,8 +1011,252 @@ void shitty_vt_preedit_cells(shitty_vt* vt, shitty_vt_cell_fn fn, void* user) {
         return;
     }
     for (u16 index = 0; index < update->overlayCount; ++index) {
-        emitCell(vt, update->colors, update->overlayCells[index], update->overlayRow, (u16)(update->overlayColumn + index), fn, user);
+        // The preview is an overlay, never selection-flagged.
+        emitCell(vt, update->colors, update->overlayCells[index], update->overlayRow, (u16)(update->overlayColumn + index), nullptr, 0, fn, user);
     }
+}
+
+int shitty_vt_has_selection(const shitty_vt* vt) {
+    const TerminalUpdate* update = currentUpdate(const_cast<shitty_vt*>(vt));
+    return update != nullptr && update->shapes != nullptr && update->shapes->hasSelection() ? 1 : 0;
+}
+
+void shitty_vt_clear_selection(shitty_vt* vt) {
+    const TerminalUpdate* update = currentUpdate(vt);
+    if (update == nullptr || update->shapes == nullptr) {
+        return;
+    }
+    update->shapes->clearSelection();
+    // Publish full damage so the next frame drops the highlight.
+    vt->terminal->exposeAll();
+    ++vt->gridGeneration;
+}
+
+size_t shitty_vt_cell_hyperlink(const shitty_vt* vt, uint16_t row, uint16_t column, uint8_t* out, size_t cap) {
+    const TerminalUpdate* update = currentUpdate(const_cast<shitty_vt*>(vt));
+    if (update == nullptr || update->shapes == nullptr || row >= vt->geometry.rows || column >= vt->geometry.columns) {
+        return 0;
+    }
+    const ScreenRowRef ref = update->shapes->viewRow(row);
+    if (ref.cells == nullptr) {
+        return 0;
+    }
+    const TerminalCell& cell = ref.cells[column];
+    if (!cell.hasExtra()) {
+        return 0;
+    }
+    const StringView uri = vt->extras.store->hyperlink(cell);
+    const size_t len = uri.length();
+    if (out != nullptr && cap > 0) {
+        memcpy(out, uri.data(), cap < len ? cap : len);
+    }
+    return len;
+}
+
+void shitty_vt_set_default_colors(shitty_vt* vt, uint32_t fg, uint32_t bg, uint32_t cursor) {
+    vt->schemeFg = unpack(fg);
+    vt->schemeBg = unpack(bg);
+    vt->schemeCursor = unpack(cursor);
+    vt->config.fg = vt->schemeFg;
+    vt->config.bg = vt->schemeBg;
+    vt->config.cr = vt->schemeCursor;
+    feedColorOsc(vt, 10, -1, vt->schemeFg);
+    feedColorOsc(vt, 11, -1, vt->schemeBg);
+    feedColorOsc(vt, 12, -1, vt->schemeCursor);
+    ++vt->gridGeneration;
+}
+
+void shitty_vt_set_palette_color(shitty_vt* vt, uint8_t index, uint32_t rgb) {
+    const Color color = unpack(rgb);
+    vt->schemePalette[index] = color;
+    if (index < AnsiPalette::colorCount) {
+        vt->config.palette[index] = color;
+    }
+    feedColorOsc(vt, 4, index, color);
+    ++vt->gridGeneration;
+}
+
+void shitty_vt_colors_get(const shitty_vt* vt, shitty_vt_colors* out) {
+    if (out == nullptr) {
+        return;
+    }
+    *out = shitty_vt_colors{};
+    const TerminalUpdate* update = currentUpdate(const_cast<shitty_vt*>(vt));
+    if (update == nullptr || update->colors == nullptr) {
+        return;
+    }
+    out->foreground = update->colors->defaultForeground.packed();
+    out->background = update->colors->defaultBackground.packed();
+    out->cursor = update->cursor.color.packed();
+    out->selection_fg = update->selectionForeground.packed();
+    out->selection_bg = update->selectionBackground.packed();
+}
+
+uint64_t shitty_vt_row_generation(const shitty_vt* vt, uint16_t row) {
+    const TerminalUpdate* update = currentUpdate(const_cast<shitty_vt*>(vt));
+    if (update == nullptr || update->shapes == nullptr || row >= vt->geometry.rows) {
+        return 0;
+    }
+    return update->shapes->viewRow(row).id;
+}
+
+uint64_t shitty_vt_grid_generation(const shitty_vt* vt) {
+    return vt->gridGeneration;
+}
+
+void shitty_vt_each_image(const shitty_vt* vt, shitty_vt_image_fn fn, void* user) {
+    if (fn == nullptr) {
+        return;
+    }
+    shitty_vt* const self = const_cast<shitty_vt*>(vt);
+    const TerminalUpdate* update = currentUpdate(self);
+    if (update == nullptr || update->shapes == nullptr) {
+        return;
+    }
+    Screen* const screen = update->shapes;
+    CellExtraStore* const extras = self->extras.store;
+    // One vertical group of sixel runs: a run in the current row extends
+    // the previous-row group with the same span, otherwise it starts a
+    // new one. A group no run extends is finalized.
+    struct ImageGroup {
+        u16 begin;
+        u16 end;
+        u16 topRow;
+        u16 cellRows;
+        u64 id;
+    };
+    Vector<ImageGroup> active;
+    Vector<ImageGroup> next;
+    Vector<ImageGroup> done;
+    const auto mixRun = [&](ImageGroup& group, const TerminalCell* cells) {
+        for (u16 column = group.begin; column < group.end; ++column) {
+            const CellExtraView view = extras->view(cells[column]);
+            group.id = mixImageHash(group.id, shash64(view.sixelPixels, SixelPatch::pixelCount));
+            group.id = mixImageHash(group.id, shash64(view.sixelPalette, SixelPatch::paletteBytes));
+        }
+    };
+    for (u16 row = 0; row < vt->geometry.rows; ++row) {
+        const ScreenRowRef ref = screen->viewRow(row);
+        next.clear();
+        size_t activeIndex = 0;
+        u16 column = 0;
+        while (ref.cells != nullptr && column < vt->geometry.columns) {
+            if (!ref.cells[column].hasExtra() || extras->view(ref.cells[column]).sixelPixels == nullptr) {
+                ++column;
+                continue;
+            }
+            const u16 begin = column;
+            while (column < vt->geometry.columns && ref.cells[column].hasExtra() && extras->view(ref.cells[column]).sixelPixels != nullptr) {
+                ++column;
+            }
+            const u16 end = column;
+            // Groups this run has passed can no longer be extended.
+            while (activeIndex < active.length() && active[activeIndex].end <= begin) {
+                done.pushBack(active[activeIndex]);
+                ++activeIndex;
+            }
+            if (activeIndex < active.length() && active[activeIndex].begin == begin && active[activeIndex].end == end) {
+                ImageGroup group = active[activeIndex];
+                ++activeIndex;
+                ++group.cellRows;
+                mixRun(group, ref.cells);
+                next.pushBack(group);
+            } else {
+                ImageGroup group{begin, end, row, 1, 0};
+                mixRun(group, ref.cells);
+                next.pushBack(group);
+            }
+        }
+        while (activeIndex < active.length()) {
+            done.pushBack(active[activeIndex]);
+            ++activeIndex;
+        }
+        active.xchg(next);
+    }
+    for (size_t index = 0; index < active.length(); ++index) {
+        done.pushBack(active[index]);
+    }
+    // Ascending topRow, then begin; insertion sort, the count is the
+    // number of images on screen.
+    for (size_t i = 1; i < done.length(); ++i) {
+        const ImageGroup group = done[i];
+        size_t j = i;
+        while (j > 0 && (done[j - 1].topRow > group.topRow || (done[j - 1].topRow == group.topRow && done[j - 1].begin > group.begin))) {
+            done.mut(j) = done[j - 1];
+            --j;
+        }
+        done.mut(j) = group;
+    }
+    for (size_t index = 0; index < done.length(); ++index) {
+        const ImageGroup& group = done[index];
+        const u32 widthPx = (u32)(group.end - group.begin) * SixelPatch::width;
+        const u32 heightPx = (u32)(group.cellRows) * SixelPatch::height;
+        const size_t bytes = (size_t)widthPx * heightPx * 4;
+        self->imagePixels.reset();
+        self->imagePixels.grow(bytes);
+        self->imagePixels.seekAbsolute(bytes);
+        u8* const out = (u8*)self->imagePixels.mutData();
+        memset(out, 0, bytes);
+        for (u16 r = 0; r < group.cellRows; ++r) {
+            const ScreenRowRef ref = screen->viewRow((i32)(group.topRow) + r);
+            if (ref.cells == nullptr) {
+                continue;
+            }
+            for (u16 column = group.begin; column < group.end; ++column) {
+                const CellExtraView view = extras->view(ref.cells[column]);
+                if (view.sixelPixels == nullptr) {
+                    continue;
+                }
+                for (u16 y = 0; y < SixelPatch::height; ++y) {
+                    for (u16 x = 0; x < SixelPatch::width; ++x) {
+                        const u8 value = view.sixelPixels[y * SixelPatch::width + x];
+                        if (value == 0) {
+                            continue;
+                        }
+                        const u8* const rgb = view.sixelPalette + (size_t)(value - 1) * 3;
+                        u8* const pixel = out + ((size_t)(r * SixelPatch::height + y) * widthPx + (size_t)(column - group.begin) * SixelPatch::width + x) * 4;
+                        pixel[0] = rgb[0];
+                        pixel[1] = rgb[1];
+                        pixel[2] = rgb[2];
+                        pixel[3] = 255;
+                    }
+                }
+            }
+        }
+        shitty_vt_image image{};
+        image.id = group.id;
+        image.row = group.topRow;
+        image.column = group.begin;
+        image.cell_rows = group.cellRows;
+        image.cell_columns = (u16)(group.end - group.begin);
+        image.width_px = widthPx;
+        image.height_px = heightPx;
+        image.rgba = (const uint8_t*)self->imagePixels.data();
+        fn(user, &image);
+    }
+    self->terminal->consume();
+}
+
+void shitty_vt_set_cell_pixel_size(shitty_vt* vt, uint16_t width_px, uint16_t height_px) {
+    if (width_px == 0 || height_px == 0) {
+        return;
+    }
+    vt->geometry.setCellPixelSize(width_px, height_px);
+    // Commit through the host callback: the core's pane geometry is a copy
+    // adopted by paneResized(), and the mouse mappings clamp against its
+    // pixel extent. The grid is unchanged (exact multiples), so resizeGrid()
+    // rebuilds nothing - it re-exposes and redraws, which is exactly what
+    // presentationInvalidated() would have done.
+    vt->geometry.resize((u16)(vt->geometry.columns * width_px), (u16)(vt->geometry.rows * height_px), vt->host);
+    ++vt->gridGeneration;
+}
+
+size_t shitty_vt_title(const shitty_vt* vt, uint8_t* out, size_t cap) {
+    const size_t len = vt->title.used();
+    if (out != nullptr && cap > 0) {
+        memcpy(out, vt->title.data(), cap < len ? cap : len);
+    }
+    return len;
 }
 
 shitty_vt_cursor shitty_vt_cursor_state(const shitty_vt* vt) {
