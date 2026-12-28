@@ -19,3 +19,6 @@ struct Application {
 // maximized - it is the stronger request, and leaving the pair
 // unresolved would let every window manager settle it differently.
 void applyStartupWindowState(Composer& composer);
+
+// The quick-window toggle entry point: portable logic over plt::Window.
+void toggleQuickWindow(Composer& composer);
