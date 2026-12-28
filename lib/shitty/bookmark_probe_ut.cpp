@@ -26,6 +26,7 @@
 
 #if defined(__APPLE__)
     #include <mach/mach.h>
+    #include <mach/thread_info.h>
 #else
     #include <dirent.h>
 #endif
@@ -75,7 +76,15 @@ namespace {
         mach_msg_type_number_t count = 0;
         STD_INSIST(task_threads(mach_task_self(), &list, &count) == KERN_SUCCESS);
         for (mach_msg_type_number_t at = 0; at < count; ++at) {
-            out.pushBack((u64)(list[at]));
+            // task_threads hands out port NAMES, which are recycled once
+            // deallocated - the same thread can carry a different name in
+            // the next snapshot, and a new thread can inherit an old one.
+            // THREAD_IDENTIFIER_INFO's thread_id is system-wide unique and
+            // never reused, so it is the stable identity to track.
+            thread_identifier_info_data_t info{};
+            mach_msg_type_number_t infoCount = THREAD_IDENTIFIER_INFO_COUNT;
+            STD_INSIST(thread_info(list[at], THREAD_IDENTIFIER_INFO, (thread_info_t)(&info), &infoCount) == KERN_SUCCESS);
+            out.pushBack((u64)(info.thread_id));
         }
         vm_deallocate(mach_task_self(), (vm_address_t)list, count * sizeof(thread_act_t));
 #else
