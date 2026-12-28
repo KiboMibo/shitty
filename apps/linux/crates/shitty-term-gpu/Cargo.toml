@@ -1,0 +1,16 @@
+[package]
+name = "shitty-term-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+shitty-vt.workspace = true
+shitty-config.workspace = true
+iced = { workspace = true, features = ["advanced", "thread-pool"] }
+fontdb.workspace = true
+swash.workspace = true
+bytemuck.workspace = true
+
+[dev-dependencies]
+naga.workspace = true

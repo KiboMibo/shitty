@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = ["crates/shitty-vt-sys", "crates/shitty-vt", "crates/shitty-config", "crates/shitty-term-gpu"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+shitty-vt-sys = { path = "crates/shitty-vt-sys" }
+shitty-vt = { path = "crates/shitty-vt" }
+shitty-config = { path = "crates/shitty-config" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml_edit = { version = "0.23", features = ["serde"] }
+notify = "8"
+tokio = { version = "1", features = ["rt", "net", "time", "process", "sync"] }
+glob = "0.3"
+iced = { version = "0.14", default-features = false, features = ["wgpu", "x11", "wayland"] }
+fontdb = "0.23"
+swash = "0.2"
+bytemuck = { version = "1", features = ["derive"] }
+naga = { version = "27", features = ["wgsl-in"] }
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 2

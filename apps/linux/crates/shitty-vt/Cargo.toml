@@ -1,0 +1,9 @@
+[package]
+name = "shitty-vt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+shitty-vt-sys.workspace = true
+libc.workspace = true

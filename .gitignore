@@ -15,6 +15,7 @@
 !/README.md
 !/STYLE.md
 !/STYLE_PRJ.md
+!/apps
 !/bin
 !/build
 !/build.py
@@ -29,6 +30,7 @@
 !/tst
 
 # Anywhere in the tree.
+apps/linux/target/
 __pycache__/
 .codegraph/
 # Raw LLVM profiles: a coverage run drops these wherever it was started, and
