@@ -576,8 +576,18 @@ namespace {
         u32 single = 0;
         if (cell.hasExtra()) {
             const GraphemeView grapheme = extras->grapheme(cell);
-            out.grapheme = grapheme.data();
-            out.grapheme_len = grapheme.count;
+            // A single-codepoint cell carrying an extra (OSC 8 hyperlink,
+            // custom underline color, sixel patch) keeps its codepoint in
+            // uc_pt, not the grapheme store. Fall back to it as the product
+            // renderer does, else linked/underlined ASCII reads back blank.
+            if (grapheme.count == 0 && cell.uc_pt != 0) {
+                single = cell.uc_pt;
+                out.grapheme = &single;
+                out.grapheme_len = 1;
+            } else {
+                out.grapheme = grapheme.data();
+                out.grapheme_len = grapheme.count;
+            }
         } else if (cell.uc_pt != 0) {
             single = cell.uc_pt;
             out.grapheme = &single;
