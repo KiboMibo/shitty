@@ -182,12 +182,20 @@ void CallQuickAccessConfig::onListen(void*) {
         [next addObject:item];
         [item release];
     }
-    [items release];
-    items = next;
-    // Until the native reload runs, an old on-screen selection must not
-    // activate a removed snippet or the new item at its former index.
-    [matches release];
-    matches = nil;
+    // Copies are made synchronously (Config::publish frees the old options
+    // pool after listeners return); the swap + reload run in one main-queue
+    // turn so a visible table never flickers to zero rows. filter rebuilds
+    // matches, reloads the table and restores selection in that same turn,
+    // which is the stale-selection safety the old matches = nil gave.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (owner == nullptr) {
+            [next release];
+            return;
+        }
+        [items release];
+        items = next;
+        [self filter];
+    });
 }
 
 - (void)buildPanel {

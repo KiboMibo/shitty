@@ -42,6 +42,9 @@ namespace {
 @interface TerminalPaletteView: NSView <NSTextFieldDelegate> {
     @public
     PaletteUi* owner;
+    // Retained, stable accessibility children - see ui_csd_tabs.mm: elements
+    // allocated fresh per query dealloc before a client reads their attributes.
+    NSMutableArray* axKids;
 }
 @end
 
@@ -59,8 +62,8 @@ namespace {
         return [NSColor colorWithSRGBRed:(from.red + (to.red - from.red) * amount) / 255.0 green:(from.green + (to.green - from.green) * amount) / 255.0 blue:(from.blue + (to.blue - from.blue) * amount) / 255.0 alpha:alpha];
     }
 
-    NSColor* matchColor() {
-        return [NSColor colorWithSRGBRed:0xf0 / 255.0 green:0xc6 / 255.0 blue:0x74 / 255.0 alpha:1];
+    bool lightBackground(Color c) {
+        return c.red * 299u + c.green * 587u + c.blue * 114u >= 128000u;
     }
 
     void drawSymbol(NSString* name, NSRect box, NSColor* color) {
@@ -111,6 +114,7 @@ namespace {
 
     struct PaletteUi final: public PaletteHost {
         explicit PaletteUi(Composer& composer_);
+        ~PaletteUi();
 
         void paletteChanged() override;
         void toggle();
@@ -118,6 +122,7 @@ namespace {
         void close();
         void pick(PaletteTarget target);
         void fieldEdited();
+        void switchMode(PaletteMode m);
         NSWindow* nativeWindow() const;
 
         Composer& composer;
@@ -128,16 +133,48 @@ namespace {
         NSResponder* previous = nil;
         CGFloat scroll = 0;
         bool closing = false;
+        bool alive = true;
+        NSRect chipBoxes[6];
+        PaletteMode chipModes[6];
+        size_t chipCount = 0;
     };
 
     void CallPalette::onListen(void*) {
-        owner->toggle();
+        PaletteUi* const self = owner;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->alive) {
+                self->toggle();
+            }
+        });
     }
 
     PaletteUi::PaletteUi(Composer& composer_)
         : composer(composer_)
     {
         composer.commandPaletteListeners.pushBack(&call);
+    }
+
+    PaletteUi::~PaletteUi() {
+        alive = false;
+        call.unlink();
+        if (session.shown()) {
+            close();
+        }
+        if (view != nil) {
+            [[NSNotificationCenter defaultCenter] removeObserver:view];
+            view->owner = nullptr;
+            [view removeFromSuperview];
+            [view release];
+            view = nil;
+        }
+        if (field != nil) {
+            field->owner = nullptr;
+            [field removeFromSuperview];
+            [field release];
+            field = nil;
+        }
+        [previous release];
+        previous = nil;
     }
 
     NSWindow* PaletteUi::nativeWindow() const {
@@ -224,6 +261,10 @@ namespace {
         previous = [window.firstResponder retain];
         session.open();
         [window makeFirstResponder:field];
+        [[NSNotificationCenter defaultCenter] addObserver:view selector:@selector(paletteWindowResignedKey:)
+                                                     name:NSWindowDidResignKeyNotification object:window];
+        [[NSNotificationCenter defaultCenter] addObserver:view selector:@selector(paletteAppResignedActive:)
+                                                     name:NSApplicationDidResignActiveNotification object:NSApp];
     }
 
     void PaletteUi::close() {
@@ -240,6 +281,8 @@ namespace {
         }
         [previous release];
         previous = nil;
+        [[NSNotificationCenter defaultCenter] removeObserver:view name:NSWindowDidResignKeyNotification object:nil];
+        [[NSNotificationCenter defaultCenter] removeObserver:view name:NSApplicationDidResignActiveNotification object:nil];
         view.hidden = YES;
         closing = false;
     }
@@ -252,6 +295,19 @@ namespace {
         end.key = plt::InputKey::End;
         session.field.key(end);
         session.textChanged();
+    }
+
+    void PaletteUi::switchMode(PaletteMode m) {
+        StringView rest;
+        paletteMode(session.field.text(), rest);
+        StringBuilder next;
+        const StringView prefix = palettePrefix(m);
+        if (!prefix.empty()) {
+            next << prefix << StringView(u8" ");
+        }
+        next << rest;
+        field.stringValue = text(StringView(next));
+        fieldEdited();
     }
 
     void PaletteUi::pick(PaletteTarget target) {
@@ -323,10 +379,97 @@ namespace {
 
 @end
 
+@interface TerminalPaletteRowAccessibilityElement : NSAccessibilityElement {
+@public
+    TerminalPaletteView* view;
+    size_t row;
+}
+@end
+@implementation TerminalPaletteRowAccessibilityElement
+- (BOOL)accessibilityPerformPress {
+    PaletteUi* const owner = view->owner;
+    if (owner == nullptr) {
+        return NO;
+    }
+    owner->session.select(row);
+    owner->pick(PaletteTarget::NewTab);
+    return YES;
+}
+@end
+
 @implementation TerminalPaletteView
 
 - (BOOL)isFlipped {
     return YES;
+}
+
+// YES for the same reason as the tab strip in ui_csd_tabs.mm: an ignored
+// (NO) custom view is skipped whole by AppKit's accessibility traversal,
+// so the panel would never announce itself as a group. YES makes the
+// view the group element; accessibilityChildren supplies its rows.
+- (BOOL)isAccessibilityElement {
+    return YES;
+}
+
+- (NSString*)accessibilityRole {
+    return NSAccessibilityGroupRole;
+}
+
+- (NSString*)accessibilityLabel {
+    return @"Command Palette";
+}
+
+- (NSArray*)accessibilityChildren {
+    PaletteUi* const ui = self->owner;
+    if (ui == nullptr) {
+        return @[];
+    }
+    const Vector<PaletteRow>& rows = ui->session.rows();
+    const CGFloat listTop = PaletteMetrics::input + PaletteMetrics::chips;
+    const CGFloat listBottom = self.bounds.size.height - PaletteMetrics::footer;
+    const CGFloat listWidth = self.bounds.size.width - (self.bounds.size.width >= 600 ? PaletteMetrics::detail : 0);
+    if (axKids == nil) {
+        axKids = [[NSMutableArray alloc] init];
+    }
+    NSUInteger used = 0;
+    for (size_t at = 0; at < rows.length(); ++at) {
+        const PaletteRow& row = rows[at];
+        if (row.heading) {
+            continue;
+        }
+        const CGFloat y = listTop + paletteRowTop(rows, at) - ui->scroll;
+        if (y + PaletteMetrics::row < listTop || y > listBottom) {
+            continue;
+        }
+        const PaletteItem* const item = ui->session.item(at);
+        if (item == nullptr) {
+            continue;
+        }
+        if (used >= axKids.count) {
+            TerminalPaletteRowAccessibilityElement* const el = [[TerminalPaletteRowAccessibilityElement alloc] init];
+            el->view = self;
+            [axKids addObject:el];
+            [el release];
+        }
+        TerminalPaletteRowAccessibilityElement* const el = axKids[used];
+        const NSRect cell = NSMakeRect(6, y, listWidth - 12, PaletteMetrics::row);
+        el->row = at;
+        el.accessibilityRole = NSAccessibilityButtonRole;
+        el.accessibilityLabel = [NSString stringWithFormat:@"%@ — %@", text(item->title), text(item->subtitle)];
+        el.accessibilityFrame = [self.window convertRectToScreen:[self convertRect:cell toView:nil]];
+        el.accessibilityParent = self;
+        el.accessibilityEnabled = YES;
+        ++used;
+    }
+    while (axKids.count > used) {
+        [axKids removeLastObject];
+    }
+    return axKids;
+}
+
+- (void)dealloc {
+    [axKids release];
+    [super dealloc];
 }
 
 - (BOOL)mouseDownCanMoveWindow {
@@ -371,6 +514,20 @@ namespace {
     owner->close();
 }
 
+- (void)paletteWindowResignedKey:(NSNotification*)note {
+    (void)note;
+    if (owner != nullptr) {
+        owner->close();
+    }
+}
+
+- (void)paletteAppResignedActive:(NSNotification*)note {
+    (void)note;
+    if (owner != nullptr) {
+        owner->close();
+    }
+}
+
 - (long long)rowAtPoint:(NSPoint)point {
     const CGFloat top = PaletteMetrics::input + PaletteMetrics::chips;
     const CGFloat listWidth = self.bounds.size.width - (self.bounds.size.width >= 600 ? PaletteMetrics::detail : 0);
@@ -381,12 +538,20 @@ namespace {
 }
 
 - (void)mouseDown:(NSEvent*)event {
-    const long long row = [self rowAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+    const NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    for (size_t at = 0; at < owner->chipCount; ++at) {
+        if (NSMouseInRect(point, owner->chipBoxes[at], YES)) {
+            owner->switchMode(owner->chipModes[at]);
+            return;
+        }
+    }
+    const long long row = [self rowAtPoint:point];
     if (row < 0) {
         return;
     }
     owner->session.select((size_t)(row));
-    owner->pick(PaletteTarget::NewTab);
+    const BOOL option = (event.modifierFlags & NSEventModifierFlagOption) != 0;
+    owner->pick(option ? PaletteTarget::CurrentTab : PaletteTarget::NewTab);
 }
 
 - (void)updateTrackingAreas {
@@ -417,6 +582,11 @@ namespace {
     (void)dirty;
     const NSRect bounds = self.bounds;
     const Color fgColor = owner->composer.vtConfig.config->fg;
+    const Color bgColor = owner->composer.vtConfig.config->bg;
+    const bool light = lightBackground(bgColor);
+    NSColor* const match = light
+        ? [NSColor colorWithSRGBRed:0x9a / 255.0 green:0x5b / 255.0 blue:0x00 / 255.0 alpha:1]
+        : [NSColor colorWithSRGBRed:0xf0 / 255.0 green:0xc6 / 255.0 blue:0x74 / 255.0 alpha:1];
     NSColor* const ink = terminalColor(fgColor);
     NSColor* const dim = terminalColor(fgColor, 0.58);
     NSColor* const faint = terminalColor(fgColor, 0.38);
@@ -441,6 +611,7 @@ namespace {
     const PaletteMode mode = owner->session.mode();
     const PaletteMode modes[] = {PaletteMode::All, PaletteMode::Hosts, PaletteMode::Folders, PaletteMode::Actions, PaletteMode::Apps, PaletteMode::Env};
     CGFloat chipX = 12;
+    owner->chipCount = 0;
     for (const PaletteMode one : modes) {
         StringBuilder label;
         if (!palettePrefix(one).empty()) {
@@ -449,10 +620,13 @@ namespace {
         label << paletteModeName(one);
         NSString* const chip = text(StringView(label));
         const bool on = one == mode;
-        NSDictionary* const attributes = @{NSFontAttributeName: subFont, NSForegroundColorAttributeName: on ? matchColor() : dim};
+        NSDictionary* const attributes = @{NSFontAttributeName: subFont, NSForegroundColorAttributeName: on ? match : dim};
         const CGFloat chipW = [chip sizeWithAttributes:attributes].width + 18;
         const NSRect box = NSMakeRect(chipX, PaletteMetrics::input + 7, chipW, 20);
-        [(on ? [matchColor() colorWithAlphaComponent:0.16] : terminalColor(fgColor, 0.06)) setFill];
+        owner->chipBoxes[owner->chipCount] = box;
+        owner->chipModes[owner->chipCount] = one;
+        ++owner->chipCount;
+        [(on ? [match colorWithAlphaComponent:0.16] : terminalColor(fgColor, 0.06)) setFill];
         [[NSBezierPath bezierPathWithRoundedRect:box xRadius:10 yRadius:10] fill];
         [chip drawAtPoint:NSMakePoint(chipX + 9, PaletteMetrics::input + 9) withAttributes:attributes];
         chipX += chipW + 6;
@@ -484,7 +658,10 @@ namespace {
             [terminalColor(fgColor, 0.12) setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(6, y, listWidth - 12, rowH) xRadius:8 yRadius:8] fill];
         }
-        NSColor* const iconColor = item->kind == PaletteKind::TeleportHost ? [NSColor colorWithSRGBRed:0xa9 / 255.0 green:0xc1 / 255.0 blue:1 alpha:1] : dim;
+        NSColor* const iconColor = item->kind == PaletteKind::TeleportHost
+            ? (light ? [NSColor colorWithSRGBRed:0x2f / 255.0 green:0x4f / 255.0 blue:0xbf / 255.0 alpha:1]
+                     : [NSColor colorWithSRGBRed:0xa9 / 255.0 green:0xc1 / 255.0 blue:1 alpha:1])
+            : dim;
         drawSymbol(kindSymbol(*item), NSMakeRect(15, y + rowH / 2 - 8, 16, 16), iconColor);
         CGFloat right = listWidth - 14;
         if (!item->badge.empty()) {
@@ -492,7 +669,11 @@ namespace {
             NSDictionary* const attributes = @{NSFontAttributeName: subFont, NSForegroundColorAttributeName: dim};
             const CGFloat badgeW = [badge sizeWithAttributes:attributes].width + 12;
             right -= badgeW;
-            NSColor* const tone = item->badge == StringView(u8"Teleport") ? [NSColor colorWithSRGBRed:0x7a / 255.0 green:0xa2 / 255.0 blue:0xf7 / 255.0 alpha:0.18] : item->badge == StringView(u8"current") ? [NSColor colorWithSRGBRed:0x7f / 255.0 green:0xe0 / 255.0 blue:0xa8 / 255.0 alpha:0.18] : terminalColor(fgColor, 0.08);
+            NSColor* const tone = item->badge == StringView(u8"Teleport")
+                ? (light ? [NSColor colorWithSRGBRed:0x2f / 255.0 green:0x4f / 255.0 blue:0xbf / 255.0 alpha:0.16] : [NSColor colorWithSRGBRed:0x7a / 255.0 green:0xa2 / 255.0 blue:0xf7 / 255.0 alpha:0.18])
+                : item->badge == StringView(u8"current")
+                    ? (light ? [NSColor colorWithSRGBRed:0x1f / 255.0 green:0x9d / 255.0 blue:0x55 / 255.0 alpha:0.16] : [NSColor colorWithSRGBRed:0x7f / 255.0 green:0xe0 / 255.0 blue:0xa8 / 255.0 alpha:0.18])
+                    : terminalColor(fgColor, 0.08);
             [tone setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(right, y + rowH / 2 - 9, badgeW, 18) xRadius:9 yRadius:9] fill];
             [badge drawAtPoint:NSMakePoint(right + 6, y + rowH / 2 - 7) withAttributes:attributes];
@@ -517,13 +698,13 @@ namespace {
                 }
             }
             NSString* const run = text(StringView(whole.data() + start, end - start));
-            [title appendAttributedString:[[[NSAttributedString alloc] initWithString:run attributes:@{NSFontAttributeName: marked ? boldFont : titleFont, NSForegroundColorAttributeName: marked ? matchColor() : ink, NSParagraphStyleAttributeName: clip}] autorelease]];
+            [title appendAttributedString:[[[NSAttributedString alloc] initWithString:run attributes:@{NSFontAttributeName: marked ? boldFont : titleFont, NSForegroundColorAttributeName: marked ? match : ink, NSParagraphStyleAttributeName: clip}] autorelease]];
             start = end;
         }
         const CGFloat titleWidth = min<CGFloat>(title.size.width, right - 42);
         [title drawWithRect:NSMakeRect(42, y + 3, titleWidth, 16) options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine context:nil];
         if (item->star && 42 + titleWidth + 16 < right) {
-            drawSymbol(@"star.fill", NSMakeRect(42 + titleWidth + 5, y + 5, 10, 10), matchColor());
+            drawSymbol(@"star.fill", NSMakeRect(42 + titleWidth + 5, y + 5, 10, 10), match);
         }
         line(text(item->subtitle), subFont, dim, NSMakeRect(42, y + 19, right - 42, 14));
     }
