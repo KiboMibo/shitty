@@ -25,7 +25,21 @@
  *   feed HEXBYTES
  *   focus 0|1
  *   preedit HEXBYTES BEGIN END
- *   resize COLUMNS ROWS */
+ *   resize COLUMNS ROWS
+ *   hasel
+ *   clearsel
+ *   selected
+ *   links
+ *   link ROW COL
+ *   palette INDEX RGB
+ *   defaults FG BG CURSOR
+ *   colors-get
+ *   rowgen ROW
+ *   gridgen
+ *   cellsize W H
+ *   cellcolor ROW COL
+ *   gettitle
+ *   images */
 
 #include "lib/embed/shitty_vt.h"
 
@@ -164,6 +178,40 @@ static void collect_row(void* user, uint16_t row, uint16_t column, const shitty_
     (void)target;
 }
 
+/* Cells carrying one attribute bit, as "row,column" pairs. */
+static void collect_flagged(void* user, uint16_t row, uint16_t column, const shitty_vt_cell* cell) {
+    const uint16_t bit = *(const uint16_t*)user;
+    if (cell->attributes & bit) {
+        printf(" %u,%u", row, column);
+    }
+}
+
+/* The resolved colors of one cell: the colors line reports provenance
+ * only, so a palette change is read back here. */
+struct cell_color_at {
+    uint16_t row;
+    uint16_t column;
+};
+
+static void collect_cell_color(void* user, uint16_t row, uint16_t column, const shitty_vt_cell* cell) {
+    const struct cell_color_at* const at = user;
+    if (row == at->row && column == at->column) {
+        printf("cellcolor %u,%u: fg=%08x bg=%08x\n", row, column, cell->foreground, cell->background);
+    }
+}
+
+static void print_image(void* user, const shitty_vt_image* image) {
+    size_t index;
+    (void)user;
+    printf("image: id=%llu row=%u col=%u cell_rows=%u cell_cols=%u w=%u h=%u rgba=",
+           (unsigned long long)image->id, image->row, image->column,
+           image->cell_rows, image->cell_columns, image->width_px, image->height_px);
+    for (index = 0; index < (size_t)image->width_px * image->height_px * 4; ++index) {
+        printf("%02x", image->rgba[index]);
+    }
+    fputc('\n', stdout);
+}
+
 static size_t parse_hex(const char* text, uint8_t* out, size_t cap) {
     size_t used = 0;
     while (used < cap && text[0] != '\0' && text[1] != '\0') {
@@ -189,6 +237,8 @@ static void run_input_line(shitty_vt* vt, const char* line) {
     int begin = 0;
     int end = 0;
     char payload[4096];
+    char arg2[64];
+    char arg3[64];
     uint8_t bytes[2048];
     if (sscanf(line, "key %u %u %u %u %u %u", &a, &b, &c, &d, &e, &f) == 6) {
         shitty_vt_key_event event = {0};
@@ -225,6 +275,55 @@ static void run_input_line(shitty_vt* vt, const char* line) {
         /* Asks for one row by index, which the wrap line cannot do: it
          * only walks the rows that exist. */
         printf("wrap %u: %u\n", a, shitty_vt_row_wrap_length(vt, a));
+    } else if (strncmp(line, "hasel", 5) == 0) {
+        printf("has-selection: %d\n", shitty_vt_has_selection(vt));
+    } else if (strncmp(line, "clearsel", 8) == 0) {
+        shitty_vt_clear_selection(vt);
+        printf("has-selection: %d\n", shitty_vt_has_selection(vt));
+    } else if (strncmp(line, "selected", 8) == 0) {
+        const uint16_t bit = SHITTY_VT_ATTR_SELECTED;
+        fputs("selected:", stdout);
+        shitty_vt_each_cell(vt, collect_flagged, (void*)&bit);
+        fputc('\n', stdout);
+    } else if (sscanf(line, "link %u %u", &a, &b) == 2) {
+        uint8_t uri[512];
+        const size_t len = shitty_vt_cell_hyperlink(vt, (uint16_t)a, (uint16_t)b, uri, sizeof(uri));
+        const size_t shown = len < sizeof(uri) ? len : sizeof(uri);
+        printf("hyperlink %u,%u: len=%zu text=%.*s\n", a, b, len, (int)shown, (const char*)uri);
+    } else if (strncmp(line, "links", 5) == 0) {
+        const uint16_t bit = SHITTY_VT_ATTR_HYPERLINK;
+        fputs("hyperlinked:", stdout);
+        shitty_vt_each_cell(vt, collect_flagged, (void*)&bit);
+        fputc('\n', stdout);
+    } else if (sscanf(line, "palette %u %4095s", &a, payload) == 2) {
+        shitty_vt_set_palette_color(vt, (uint8_t)a, (uint32_t)strtoul(payload, NULL, 16));
+    } else if (sscanf(line, "defaults %63s %63s %63s", payload, arg2, arg3) == 3) {
+        shitty_vt_set_default_colors(vt, (uint32_t)strtoul(payload, NULL, 16),
+                                     (uint32_t)strtoul(arg2, NULL, 16), (uint32_t)strtoul(arg3, NULL, 16));
+    } else if (strncmp(line, "colors-get", 10) == 0) {
+        shitty_vt_colors colors;
+        shitty_vt_colors_get(vt, &colors);
+        printf("colors-get: fg=%08x bg=%08x cursor=%08x sel_fg=%08x sel_bg=%08x\n",
+               colors.foreground, colors.background, colors.cursor,
+               colors.selection_fg, colors.selection_bg);
+    } else if (sscanf(line, "rowgen %u", &a) == 1) {
+        printf("rowgen %u: %llu\n", a, (unsigned long long)shitty_vt_row_generation(vt, (uint16_t)a));
+    } else if (strncmp(line, "gridgen", 7) == 0) {
+        printf("gridgen: %llu\n", (unsigned long long)shitty_vt_grid_generation(vt));
+    } else if (sscanf(line, "cellsize %u %u", &a, &b) == 2) {
+        shitty_vt_set_cell_pixel_size(vt, (uint16_t)a, (uint16_t)b);
+    } else if (sscanf(line, "cellcolor %u %u", &a, &b) == 2) {
+        struct cell_color_at at;
+        at.row = (uint16_t)a;
+        at.column = (uint16_t)b;
+        shitty_vt_each_cell(vt, collect_cell_color, &at);
+    } else if (strncmp(line, "gettitle", 8) == 0) {
+        uint8_t title[1024];
+        const size_t len = shitty_vt_title(vt, title, sizeof(title));
+        const size_t shown = len < sizeof(title) ? len : sizeof(title);
+        printf("gettitle: len=%zu text=%.*s\n", len, (int)shown, (const char*)title);
+    } else if (strncmp(line, "images", 6) == 0) {
+        shitty_vt_each_image(vt, print_image, NULL);
     }
 }
 
