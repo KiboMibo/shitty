@@ -22,9 +22,6 @@
 #include "darts.h"
 #include "quick_geometry.h"
 #include "terminal_colors.h"
-#if defined(__APPLE__)
-#include "settings_store.h"
-#endif
 
 #include <lib/vterm/num.h>
 #include <lib/vterm/fatal.h>
@@ -312,24 +309,6 @@ namespace {
         bool configSyntaxError = false;
     };
 }
-
-#if defined(__APPLE__)
-void collectSettings(Vector<SettingInfo>& out) {
-    out.grow(sizeof(optionsTable) / sizeof(OptionDesc) + sizeof(resourceTable) / sizeof(ResourceDesc));
-    for (const auto& option : optionsTable) {
-        if (!option.cliOnly && option.parseType != OptionKind::SkipLine) {
-            out.pushBack({option.option, option.helpDescr, option.parseType == OptionKind::NoArg});
-        }
-    }
-    for (const auto& resource : resourceTable) {
-        if (resource.hidden) {
-            continue;
-        }
-        const StringView value(resource.hardDefault == nullptr ? "" : resource.hardDefault);
-        out.pushBack({resource.resource, resource.helpDescr, value == StringView(u8"true") || value == StringView(u8"false")});
-    }
-}
-#endif
 
 // The list-shaped options; everything else in the config file is a
 // scalar.
@@ -991,42 +970,6 @@ namespace {
         }
     }
 }
-
-#if defined(__APPLE__)
-bool locateSetting(ObjPool& pool, StringView text, TomlAssignment& assignment) {
-    Vector<StringView> imports;
-    ImportScanSink scan(pool, imports);
-    if (!parseToml(text, scan, &assignment)) {
-        return false;
-    }
-    if (!text.search(StringView(u8"${"))) {
-        return true;
-    }
-    if (assignment.conflict) {
-        return false;
-    }
-
-    Buffer expanded(text);
-    substituteEnvironment(expanded);
-    TomlAssignment resolved{assignment.key};
-    ImportScanSink expandedScan(pool, imports);
-    if (!parseToml(StringView(expanded), expandedScan, &resolved) || resolved.conflict ||
-        resolved.found != assignment.found || resolved.lineNumber != assignment.lineNumber) {
-        return false;
-    }
-    if (assignment.found) {
-        return true;
-    }
-    // An expansion can introduce a table before the insertion point even
-    // when neither document contains the key.
-    if (assignment.insertAt == text.length()) {
-        return resolved.insertAt == expanded.used();
-    }
-    Buffer root(text.prefix(assignment.insertAt));
-    substituteEnvironment(root);
-    return resolved.insertAt == root.used();
-}
-#endif
 
 void OptionsParser::loadConfigFile() {
     StringBuilder path;

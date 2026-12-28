@@ -29,21 +29,13 @@
 #include "drop_target.h"
 #include "input_remap.h"
 #include "span_shaper.h"
-#include "ui_csd_tabs.h"
 #include "configuration.h"
 #include "grid_geometry.h"
 #include "bookmarks.h"
 #include "bookmark_probe.h"
 #include "input_bindings.h"
 #include "quick_companion.h"
-#include "ui_quick_hotkey.h"
-#include "ui_quick_access.h"
-#include "ui_palette.h"
-#include "ui_sidebar_tabs.h"
 #include "quick_frame_store.h"
-#if defined(__APPLE__)
-    #include "ui_settings.h"
-#endif
 
 #include <lib/vterm/num.h>
 #include <lib/vterm/fatal.h>
@@ -69,9 +61,6 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <langinfo.h>
-#if defined(HAVE_VULKAN_WAYLAND)
-    #include "ui_wayland_chrome.h"
-#endif
 
 #include <plt/drop.h>
 #include <sys/wait.h>
@@ -165,12 +154,6 @@ namespace {
         // True until the first frame supplies real metrics; -geometry is
         // applied against them exactly once.
         bool initialGeometryPending = true;
-        // Set once in run(), before showWindow() reads it: whether the
-        // quick-terminal window actually has a working way to be shown
-        // again after it starts hidden. False on every platform without
-        // the macOS hotkey module, and on macOS whenever quickHotkey
-        // failed to parse or register.
-        bool quickHotkeyActive = false;
         // The last window state -verbose reported. updateWindowInfo() runs
         // on every frame, so the trace is a transition and not a state:
         // without these two it would print the same line sixty times a
@@ -907,17 +890,7 @@ void ApplicationImpl::showWindow() {
     const Insets insets = composer.contentInsets();
     const u32 width = gridPixelWidth(composer.opts->nCols, insets, composer.geometry.cellPixelWidth);
     const u32 height = gridPixelHeight(composer.opts->nRows, insets, composer.geometry.cellPixelHeight);
-    if (!composer.opts->quick || !quickHotkeyActive) {
-        // A quick-terminal window with a working hotkey starts hidden;
-        // nothing else shows it until the hotkey fires and toggles it via
-        // requestShowAt(). Without one - unparsable or unregistered
-        // quickHotkey, or simply no hotkey module outside macOS -
-        // quickHotkeyActive stays false and the window shows normally
-        // instead, so the shell behind it is never permanently
-        // unreachable; run() already sent a diagnostic to stderr for that
-        // case. The grid still needs its initial size below either way.
-        composer.window->requestShow();
-    }
+    composer.window->requestShow();
     composer.resize((u16)(min(width, (u32)(UINT16_MAX))), (u16)(min(height, (u32)(UINT16_MAX))));
 }
 
@@ -940,49 +913,10 @@ namespace {
         if (!loadQuickFrame(StringView(path), frame)) {
             return;
         }
-#if defined(__APPLE__)
-        // Guarded the same way createQuickHotkey()/createCsdTabsUi() are
-        // below: applyQuickFrameToWindow() is defined in the darwin-only
-        // ui_quick_hotkey.mm (build.py:660), and calling it from here
-        // unconditionally left every non-Apple build with an unresolved
-        // symbol, reached through toggleQuickWindow() (R2-test, L1). The
-        // portable fallback underneath is what those platforms run, and
-        // it was always meant to be the only thing they run.
-        if (applyQuickFrameToWindow(composer, frame)) {
-            // The Cocoa path (ui_quick_hotkey.mm): one atomic setFrame:,
-            // sidesteps the requestMove()/requestResize() ordering
-            // hazard below entirely (F2's report, B2) by never using
-            // those two separate calls in the first place.
-            //
-            // requestShowAt() has already sized the grid to the screen it
-            // put the window on - the one under the pointer - and the
-            // frame just applied may have moved the window back to a
-            // different one. When the two screens' content scales differ,
-            // the scale change that follows regrids the font and resizes
-            // the window to the grid of the screen it no longer is on,
-            // pulling it off the frame just restored: measured on a 1x
-            // monitor plus a 2x panel, a restored 1000x500 came back
-            // 980x490 without this. Re-deriving the grid from the window
-            // as it now is - still expressed in the scale the composer
-            // currently carries, since the scale change has not been
-            // delivered yet - makes that resize reproduce the restored
-            // frame instead of replacing it.
-            const plt::WindowInfo restored = composer.window->info();
-            composer.resize((u16)(quickFrameRegridExtent(restored.width, restored.contentScale, composer.contentScale)), (u16)(quickFrameRegridExtent(restored.height, restored.contentScale, composer.contentScale)));
-            return;
-        }
-#endif
-        // Fallback for a backend with no concrete NSWindow to reach
-        // through Window::renderContext() (headless today, and any
-        // future non-Cocoa backend): the portable Window interface only
-        // offers requestMove()/requestResize() separately. It runs the
-        // same quickFrameTarget() clamp the Cocoa path does - one
-        // implementation, so the tests below stand on the real thing
-        // (R2-qa round 2, I8) - but not the atomicity fix (B2), which is
-        // acceptable because requestResize() is only asynchronous by
-        // construction on Cocoa (see its own comment in
-        // platform_cocoa.mm, guarding against re-entering frame());
-        // headless applies both synchronously and has no such hazard.
+        // The portable Window interface offers requestMove() and
+        // requestResize() separately; quickFrameTarget() clamps the saved
+        // frame to the screen - one implementation, so the tests below
+        // stand on the real thing (R2-qa round 2, I8).
         //
         // WindowInfo describes the screen by its pixel size alone, with
         // no origin and no chrome to ask about: the visible area is the
@@ -1002,14 +936,12 @@ namespace {
     }
 }
 
-// The one entry point ui_quick_hotkey's Carbon handler calls on every
-// press; a free function rather than a method because it is declared in
-// ui_quick_hotkey.h, which the hotkey module includes without pulling in
-// ApplicationImpl. Asks composer.window for its actual state instead of
-// keeping a flag here: hide-on-resign-key (platform_cocoa.mm) can hide
-// the window from underneath this without going through this function
-// at all, and a flag of our own would then disagree with reality on the
-// very next press.
+// The quick-window toggle entry point, declared in application.h: plain
+// portable logic over plt::Window. Asks composer.window for its actual
+// state instead of keeping a flag here: hide-on-resign-key
+// (platform_cocoa.mm) can hide the window from underneath this without
+// going through this function at all, and a flag of our own would then
+// disagree with reality on the very next press.
 //
 // visible() alone is not enough: on Cocoa, a miniaturized window still
 // answers isVisible with true, so a naive toggle would try to hide an
@@ -1260,9 +1192,7 @@ int ApplicationImpl::run(int argc, char* argv[]) {
             .width = (u32)(max(320, (int)(composer.opts->nCols) * composer.opts->fontsize / 2)),
             .height = (u32)(max(200, (int)(composer.opts->nRows) * composer.opts->fontsize)),
             .decorations = !composer.opts->noDecorations,
-            // The window drawn by this program on Wayland: the tab list is
-            // its sidebar, and it is layered like the Mac's.
-            .clientChrome = composer.opts->sidebarTabs && composer.opts->layeredWindow,
+            .clientChrome = false,
             .transparentTitlebar = composer.opts->transparentTitlebar,
             .quick = composer.opts->quick,
             .quickGeometry = composer.opts->quickGeometry,
@@ -1279,42 +1209,6 @@ int ApplicationImpl::run(int argc, char* argv[]) {
     );
     composer.installVtHost();
     openDebugTrace(composer);
-#if defined(__APPLE__)
-    // The title-bar tab strip: a fire-and-forget listener over the
-    // NSWindow the render context carries.
-    createCsdTabsUi(*composer.pool, composer);
-    // The sidebar tab list, the same way, and inside the same guard for
-    // the same reason: ui_sidebar_tabs.mm is in the darwin sources only
-    // (build.py), and calling into it unconditionally is exactly what
-    // left every non-Apple build with an unresolved symbol last time
-    // (R2-test, L1). It is created whether or not -sidebarTabs is on -
-    // the object reserves nothing and draws nothing while the option is
-    // off, and a config reload can turn it on without a restart.
-    createSidebarTabsUi(*composer.pool, composer);
-    createQuickAccessUi(*composer.pool, composer);
-    // The command palette on Cmd+Shift+K, the same way (ui_palette.mm).
-    createPaletteUi(*composer.pool, composer);
-    createSettingsUi(*composer.pool, composer);
-    if (composer.opts->quick) {
-        // The global hotkey that shows and hides the quick-terminal
-        // window; wired up only when the window is actually behaving as
-        // one, so a plain terminal never claims the chord from the rest
-        // of the system.
-        quickHotkeyActive = createQuickHotkey(*composer.pool, composer);
-    }
-#endif
-#if defined(HAVE_VULKAN_WAYLAND)
-    createWaylandChrome(*composer.pool, composer);
-#endif
-    if (composer.opts->quick && !quickHotkeyActive) {
-        // No working hotkey - either this build has no hotkey module at
-        // all (every non-Apple platform today), or createQuickHotkey()
-        // already printed why the chord itself didn't take. Either way
-        // the window cannot stay hidden forever with nothing able to
-        // bring it back: showWindow() reads quickHotkeyActive and shows
-        // it normally below.
-        sysE << composer.brand->identifier() << StringView(u8": quick: no working hotkey to bring the window back with; showing it normally instead") << endL;
-    }
     composer.config->start();
     STD_DEFER {
         composer.config->stop();
