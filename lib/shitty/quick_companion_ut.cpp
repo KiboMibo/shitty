@@ -8,6 +8,7 @@
 
 #include "quick_frame_store.h"
 
+#include <std/lib/buffer.h>
 #include <std/str/builder.h>
 #include <std/str/view.h>
 #include <std/tst/ut.h>
@@ -195,5 +196,26 @@ STD_TEST_SUITE(QuickCompanion) {
         unlink(own.cStr());
         unlink(companion.cStr());
         rmdir(dir.cStr());
+    }
+
+    // ownConfigPath arrives as a slice of a larger buffer with no NUL at its
+    // end; realpath() must see exactly the slice, not the bytes behind it.
+    STD_TEST(SelfReferenceDetectedThroughANonNulTerminatedSlice) {
+        StringBuilder dir;
+        makeTempDir(dir);
+        StringBuilder own;
+        makeNamedFile(StringView(dir), StringView(u8"own.toml"), own);
+        Buffer padded;
+        padded.append(own.data(), own.length());
+        padded.append("XXXX", 4);
+        const StringView slice((const u8*)(padded.data()), own.length());
+        StringBuilder resolved;
+        bool selfReference = false;
+        STD_INSIST(!resolveQuickCompanionConfig(StringView(own), slice, resolved, selfReference));
+        STD_INSIST(selfReference);
+        Buffer ownBuf{StringView(own)};
+        Buffer dirBuf{StringView(dir)};
+        STD_INSIST(unlink(ownBuf.cStr()) == 0);
+        STD_INSIST(rmdir(dirBuf.cStr()) == 0);
     }
 }

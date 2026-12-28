@@ -12,10 +12,12 @@
 #include <std/str/view.h>
 #include <std/tst/ut.h>
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace stl;
@@ -37,6 +39,27 @@ namespace {
         STD_INSIST(fd >= 0);
         STD_INSIST(::write(fd, content.data(), content.length()) == (ssize_t)(content.length()));
         ::close(fd);
+    }
+
+    // The directory holds exactly `name` (nothing when `name` is empty),
+    // "." and ".." aside - proves no temporary file survived the write.
+    void insistOnlyEntry(StringView dir, StringView name) {
+        Buffer dirBuf{dir};
+        DIR* const d = opendir(dirBuf.cStr());
+        STD_INSIST(d != nullptr);
+        size_t count = 0;
+        bool found = false;
+        while (const dirent* entry = readdir(d)) {
+            const StringView entryName(entry->d_name);
+            if (entryName == StringView(u8".") || entryName == StringView(u8"..")) {
+                continue;
+            }
+            ++count;
+            found = found || entryName == name;
+        }
+        closedir(d);
+        STD_INSIST(count == (name.empty() ? 0 : 1));
+        STD_INSIST(name.empty() || found);
     }
 }
 
@@ -196,16 +219,11 @@ STD_TEST_SUITE(QuickFrameStore) {
     // mid-sequence, and the test checks the filesystem afterwards rather
     // than trusting that rename() alone would have been enough.
     //
-    // The obstacle is a dangling symlink at the temporary path
-    // saveQuickFrame() derives from the frame path: open() follows it,
-    // finds no directory to create the target in, and fails with ENOENT
-    // before rename() ever runs. Making the directory unwritable with
-    // chmod(0500) reads better and is what this test used to do, but it
-    // only fails for a process the mode bits apply to - the Alpine and
-    // Fedora suites run as root inside a container, root's
-    // CAP_DAC_OVERRIDE let the write through, and the negative case
-    // silently became a positive one (G10). ENOENT is not a permission,
-    // so it holds for root as well.
+    // The obstacle is RLIMIT_NOFILE with a current limit of 0: mkstemp()
+    // fails with EMFILE for every uid, root included - rlimits are not
+    // DAC, so CAP_DAC_OVERRIDE does not lift them. (The chmod(0500) this
+    // test used before G10 failed open for root; the dangling symlink it
+    // used after G10 cannot reach an unpredictable mkstemp() name at all.)
     STD_TEST(FailedWriteLeavesThePreviousFrameIntactAndNoTempFileBehind) {
         StringBuilder dir;
         makeTempDir(dir);
@@ -215,14 +233,13 @@ STD_TEST_SUITE(QuickFrameStore) {
         const QuickFrame original{.x = 1, .y = 2, .width = 3, .height = 4};
         STD_INSIST(saveQuickFrame(StringView(path), original));
 
-        StringBuilder tmpPath;
-        tmpPath << StringView(path) << StringView(u8".tmp.") << (i64)(getpid());
-        StringBuilder absent;
-        absent << StringView(dir) << StringView(u8"/absent/frame");
-        STD_INSIST(symlink(absent.cStr(), tmpPath.cStr()) == 0);
-
+        struct rlimit previous{};
+        STD_INSIST(getrlimit(RLIMIT_NOFILE, &previous) == 0);
+        struct rlimit none{.rlim_cur = 0, .rlim_max = previous.rlim_max};
+        STD_INSIST(setrlimit(RLIMIT_NOFILE, &none) == 0);
         const QuickFrame attempted{.x = 9, .y = 9, .width = 9, .height = 9};
         const bool saved = saveQuickFrame(StringView(path), attempted);
+        STD_INSIST(setrlimit(RLIMIT_NOFILE, &previous) == 0);
         STD_INSIST(!saved);
 
         QuickFrame read;
@@ -232,12 +249,10 @@ STD_TEST_SUITE(QuickFrameStore) {
         STD_INSIST(read.width == 3);
         STD_INSIST(read.height == 4);
 
-        // Nothing answers to the temporary name: neither a file the
-        // failed write left behind nor one created through the symlink,
-        // which resolves to nothing either way.
-        STD_INSIST(access(tmpPath.cStr(), F_OK) != 0);
+        // The failed write left no temporary file under any name beside
+        // the intact original.
+        insistOnlyEntry(StringView(dir), StringView(u8"frame"));
 
-        unlink(tmpPath.cStr());
         unlink(path.cStr());
         rmdir(dir.cStr());
     }
@@ -324,12 +339,12 @@ STD_TEST_SUITE(QuickFrameStore) {
         rmdir(dir.cStr());
     }
 
-    // quick_frame_store.h promises the temporary file is named after
-    // this process, so two live processes writing the same path - which
-    // is what quickCompanion makes normal - never collide. A file left
-    // by another pid has to survive a save untouched; if the temporary
-    // name were a fixed ".tmp", this save would have truncated it and
-    // renamed it away under the other process's feet.
+    // Two live processes writing the same path - which is what
+    // quickCompanion makes normal - never collide: the temporary name is
+    // a random mkstemp() suffix opened O_EXCL, so a file left by another
+    // process has to survive a save untouched. Here it is named after a
+    // pid of 0, which no process has; a fixed ".tmp" name would have
+    // truncated it and renamed it away under the other process's feet.
     STD_TEST(SaveLeavesAnotherProcessTemporaryFileAlone) {
         StringBuilder dir;
         makeTempDir(dir);
@@ -359,13 +374,13 @@ STD_TEST_SUITE(QuickFrameStore) {
     }
 
     // The other half of the atomicity promise, and the half the
-    // unwritable-directory test above cannot reach: there, open() fails
+    // failed-mkstemp test above cannot reach: there, mkstemp() fails
     // and no temporary file is ever created, so the cleanup path is
-    // never taken. A zero file-size limit lets open() succeed and makes
-    // write() fail instead, which is the only way to observe that the
-    // half-written temporary file is removed rather than left behind
-    // (it would otherwise sit next to the config forever, since the
-    // name carries this run's pid and no later run reuses it).
+    // never taken. A zero file-size limit lets mkstemp() succeed and
+    // makes write() fail instead, which is the only way to observe that
+    // the half-written temporary file is removed rather than left behind
+    // (a leftover would sit next to the config forever; its random
+    // mkstemp() suffix is never reused, but it is still litter).
     STD_TEST(WriteFailureAfterOpenRemovesTheTemporaryFile) {
         StringBuilder dir;
         makeTempDir(dir);
@@ -392,11 +407,48 @@ STD_TEST_SUITE(QuickFrameStore) {
 
         STD_INSIST(!saved);
         STD_INSIST(access(path.cStr(), F_OK) != 0);
-        StringBuilder tmpPath;
-        tmpPath << StringView(path) << StringView(u8".tmp.") << (i64)(getpid());
-        STD_INSIST(access(tmpPath.cStr(), F_OK) != 0);
+        // No frame, no temp under any name: the directory is empty.
+        insistOnlyEntry(StringView(dir), StringView());
 
         rmdir(dir.cStr());
+    }
+
+    // B12: two missing directory levels are created, the file is private
+    // (0600 regardless of umask), and the successful save leaves no
+    // temporary sibling behind.
+    STD_TEST(SavingCreatesNestedDirectoriesAndAPrivateFile) {
+        StringBuilder dir;
+        makeTempDir(dir);
+        StringBuilder path;
+        path << StringView(dir) << StringView(u8"/a/b/frame");
+
+        STD_INSIST(saveQuickFrame(StringView(path), {.x = 1, .y = 2, .width = 3, .height = 4}));
+
+        QuickFrame read;
+        STD_INSIST(loadQuickFrame(StringView(path), read));
+        STD_INSIST(read.x == 1);
+        STD_INSIST(read.y == 2);
+        STD_INSIST(read.width == 3);
+        STD_INSIST(read.height == 4);
+
+        Buffer pathBuf{StringView(path)};
+        struct stat info{};
+        STD_INSIST(stat(pathBuf.cStr(), &info) == 0);
+        STD_INSIST((info.st_mode & 0777) == 0600);
+
+        StringBuilder parent;
+        parent << StringView(dir) << StringView(u8"/a/b");
+        insistOnlyEntry(StringView(parent), StringView(u8"frame"));
+
+        StringBuilder a;
+        a << StringView(dir) << StringView(u8"/a");
+        Buffer bBuf{StringView(parent)};
+        Buffer aBuf{StringView(a)};
+        Buffer dirBuf{StringView(dir)};
+        STD_INSIST(unlink(pathBuf.cStr()) == 0);
+        STD_INSIST(rmdir(bBuf.cStr()) == 0);
+        STD_INSIST(rmdir(aBuf.cStr()) == 0);
+        STD_INSIST(rmdir(dirBuf.cStr()) == 0);
     }
 
     STD_TEST(DefaultPathReplacesTheConfigExtensionWithTheSuffix) {

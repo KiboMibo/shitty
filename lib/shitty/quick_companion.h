@@ -15,22 +15,22 @@ namespace stl {
     class StringBuilder;
 }
 
-// The environment variable spawnQuickCompanion() sets on the child,
-// carrying this process's own pid, right before exec() - and clears
-// again in the parent right after fork() returns, so it never leaks
-// into the shell this process spawns for itself later. The companion
-// reads it once at startup (ext/plt/platform_cocoa.mm's parent-death
-// watch) to learn who to watch, then unsets it too, for the same
-// reason. Named here so both sides spell it identically; this is not a
-// public option and has no entry in optionsTable.
+// The environment variable spawnQuickCompanion() hands to the child,
+// carrying this process's own pid, in an explicit envp copy given to
+// posix_spawnp(). The parent's own environment is never modified, so
+// the marker cannot leak into the shell this process spawns for itself
+// later. The companion reads it once at startup (ext/plt/platform_cocoa.mm's
+// parent-death watch) to learn who to watch, then unsets it too, for the
+// same reason. Named here so both sides spell it identically; this is not
+// a public option and has no entry in optionsTable.
 //
 // The name carries no brand on purpose. Every brand built out of this
 // tree shares this file, and tst/pretty_binary_branding.py fails a
 // binary that ships a sibling's name; the prefix is the neutral one
 // brand.cpp's GenericBrand already answers with. Only the two
 // processes of one launch ever read or write it - parent and the
-// companion it forked - so it needs no brand to stay unambiguous, and
-// both sides unset it before either spawns a shell.
+// companion it spawned - so it needs no brand to stay unambiguous, and
+// the companion unsets it before it spawns a shell.
 inline constexpr const char* quickCompanionParentPidEnvName = "TERMINAL_QUICK_COMPANION_PARENT_PID";
 
 // Spawns the quick-terminal companion process: this same binary,
@@ -53,11 +53,11 @@ inline constexpr const char* quickCompanionParentPidEnvName = "TERMINAL_QUICK_CO
 //    pointing at itself would recurse the same way.
 //
 // Every failure - the option unset, the quick guard, self-reference, a
-// path realpath() cannot resolve, fork()/exec() failure - prints one
+// path realpath() cannot resolve, posix_spawnp() failure - prints one
 // line to stderr (except the plain "unset" case, which is the normal,
 // silent way to run without a companion) and returns -1; the caller
 // keeps the main terminal running regardless in every case, since the
-// companion is never critical to it. Only a successful fork() returns a
+// companion is never critical to it. Only a successful spawn returns a
 // live pid.
 //
 // The child also gets this process's pid through

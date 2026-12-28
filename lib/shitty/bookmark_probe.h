@@ -69,5 +69,8 @@ bool sshConfigTarget(stl::StringView config, stl::StringView alias, stl::StringB
 
 // A TCP connection to host:port, given up after timeoutMs. True when one
 // of the host's addresses accepted it; a refusal is no answer here -
-// there is no ssh behind it either.
-bool hostAnswers(const char* host, const char* port, int timeoutMs);
+// there is no ssh behind it either. When `stopping` points at a flag that
+// becomes true, the attempt gives up early: checked before the lookup,
+// between addresses, and inside the connect wait (in slices of at most
+// 100 ms). One in-flight getaddrinfo() is the only uninterruptible part.
+bool hostAnswers(const char* host, const char* port, int timeoutMs, const bool* stopping = nullptr);

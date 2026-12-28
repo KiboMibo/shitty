@@ -7,16 +7,21 @@
 #include "quick_companion.h"
 
 #include <std/ios/sys.h>
+#include <std/lib/buffer.h>
+#include <std/lib/vector.h>
 #include <std/str/builder.h>
 
 #include <errno.h>
 #include <limits.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 using namespace stl;
+
+extern "C" char** environ;
 
 namespace {
 
@@ -54,9 +59,12 @@ bool resolveQuickCompanionConfig(StringView raw, StringView ownConfigPath, Strin
         // ownConfigPath names the file OptionsParser::loadConfigFile()
         // actually read for this process; canonicalize it too rather
         // than trusting it is already realpath-shaped, since a relative
-        // -config argument on the command line would not be.
+        // -config argument on the command line would not be. It may
+        // arrive as a slice of a larger buffer with no NUL at its end,
+        // so realpath() gets a terminated copy, not the raw bytes.
+        Buffer ownPathBuf{ownConfigPath};
         char ownResolved[PATH_MAX];
-        if (realpath((const char*)(ownConfigPath.data()), ownResolved) != nullptr && StringView(ownResolved) == StringView(resolved)) {
+        if (realpath(ownPathBuf.cStr(), ownResolved) != nullptr && StringView(ownResolved) == StringView(resolved)) {
             selfReference = true;
             return false;
         }
@@ -89,38 +97,40 @@ pid_t spawnQuickCompanion(StringView quickCompanionRaw, StringView ownConfigPath
         return -1;
     }
 
-    // Carries this process's own pid to the child through the
-    // environment, for platform_cocoa.mm's parent-death watch. Set right
-    // before fork() and cleared right after in this (the parent) branch,
-    // so the exposure is only the fork() call itself - no other thread
-    // in this process touches getenv/setenv, and nothing here is meant
-    // to persist once the child has its own copy of the environment.
+    // The child's environment is an explicit copy of this process's plus
+    // the parent-pid marker, handed to posix_spawnp(). The parent's own
+    // environment is never mutated, and posix_spawnp() is safe to call
+    // with other threads running - unlike setenv()/fork() (B1).
     char parentPidText[32];
     snprintf(parentPidText, sizeof(parentPidText), "%d", (int)(getpid()));
-    setenv(quickCompanionParentPidEnvName, parentPidText, 1);
+    StringBuilder marker;
+    marker << StringView(quickCompanionParentPidEnvName) << StringView(u8"=") << StringView(parentPidText);
 
-    const pid_t pid = fork();
-    if (pid < 0) {
-        unsetenv(quickCompanionParentPidEnvName);
-        sysE << identifier << StringView(u8": quickCompanion: fork() failed: ") << StringView(strerror(errno)) << endL;
+    Vector<char*> envp;
+    const size_t nameLength = strlen(quickCompanionParentPidEnvName);
+    for (char** entry = environ; *entry != nullptr; ++entry) {
+        // An inherited marker must not shadow the fresh one: getenv()
+        // answers with the first match, so drop any existing entry.
+        if (strncmp(*entry, quickCompanionParentPidEnvName, nameLength) == 0 && (*entry)[nameLength] == '=') {
+            continue;
+        }
+        envp.pushBack(*entry);
+    }
+    envp.pushBack(marker.cStr());
+    envp.pushBack(nullptr);
+
+    char configFlag[] = "-config";
+    char* const childArgv[] = {
+        const_cast<char*>(argv0),
+        configFlag,
+        resolvedPath.cStr(),
+        nullptr,
+    };
+    pid_t pid = -1;
+    const int error = posix_spawnp(&pid, argv0, nullptr, nullptr, childArgv, envp.mutData());
+    if (error != 0) {
+        sysE << identifier << StringView(u8": quickCompanion: posix_spawnp() failed: ") << StringView(strerror(error)) << endL;
         return -1;
     }
-    if (pid == 0) {
-        char configFlag[] = "-config";
-        char* const childArgv[] = {
-            const_cast<char*>(argv0),
-            configFlag,
-            resolvedPath.cStr(),
-            nullptr,
-        };
-        execvp(argv0, childArgv);
-        // The child's stdio is whatever this process inherited; that is
-        // enough for a diagnostic here, unlike pty.cpp's spawned shells,
-        // which redirect all three descriptors onto a pty first.
-        static constexpr char message[] = "quickCompanion: execvp() failed\n";
-        (void)!write(STDERR_FILENO, message, sizeof(message) - 1);
-        _exit(127);
-    }
-    unsetenv(quickCompanionParentPidEnvName);
     return pid;
 }
