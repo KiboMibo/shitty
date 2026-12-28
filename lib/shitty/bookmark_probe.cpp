@@ -14,6 +14,7 @@
 #include <std/lib/buffer.h>
 #include <std/mem/obj_pool.h>
 #include <std/str/builder.h>
+#include <std/sys/atomic.h>
 
 #include <plt/loop_wake.h>
 #include <plt/platform.h>
@@ -21,6 +22,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netdb.h>
 #include <poll.h>
 #include <pthread.h>
@@ -253,7 +255,10 @@ bool sshConfigTarget(StringView config, StringView alias, StringBuilder& host, S
     return direct;
 }
 
-bool hostAnswers(const char* host, const char* port, int timeoutMs) {
+bool hostAnswers(const char* host, const char* port, int timeoutMs, const bool* stopping) {
+    if (stopping != nullptr && stdAtomicFetch(stopping, MemoryOrder::Relaxed)) {
+        return false;
+    }
     addrinfo hints;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;
@@ -264,6 +269,9 @@ bool hostAnswers(const char* host, const char* port, int timeoutMs) {
     }
     bool answered = false;
     for (addrinfo* address = found; address != nullptr && !answered; address = address->ai_next) {
+        if (stopping != nullptr && stdAtomicFetch(stopping, MemoryOrder::Relaxed)) {
+            break;
+        }
         const int fd = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
         if (fd < 0) {
             continue;
@@ -274,11 +282,26 @@ bool hostAnswers(const char* host, const char* port, int timeoutMs) {
         if (result == 0) {
             answered = true;
         } else if (errno == EINPROGRESS) {
-            pollfd waiting{fd, POLLOUT, 0};
-            if (poll(&waiting, 1, timeoutMs) == 1) {
-                int error = 0;
-                socklen_t length = sizeof(error);
-                answered = getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0;
+            // Sliced waits: a stop is noticed within 100 ms, not after
+            // the whole connect timeout.
+            int remaining = timeoutMs;
+            while (remaining > 0) {
+                if (stopping != nullptr && stdAtomicFetch(stopping, MemoryOrder::Relaxed)) {
+                    break;
+                }
+                pollfd waiting{fd, POLLOUT, 0};
+                const int slice = remaining < 100 ? remaining : 100;
+                const int ready = poll(&waiting, 1, slice);
+                if (ready == 1) {
+                    int error = 0;
+                    socklen_t length = sizeof(error);
+                    answered = getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0;
+                    break;
+                }
+                if (ready < 0 && errno != EINTR) {
+                    break;
+                }
+                remaining -= slice;
             }
         }
         close(fd);
@@ -306,15 +329,16 @@ namespace {
         out[length] = '\0';
     }
 
-    // ~/.ssh/config as it is now; empty when there is none.
-    void readSshConfig(StringBuilder& out) {
+    // ~/.ssh/config as it is now; empty when there is none. `home` was
+    // captured on the main thread at construction: the worker must not
+    // call getenv() while another thread may be mutating the environment.
+    void readSshConfig(StringView home, StringBuilder& out) {
         out.reset();
-        const char* const home = getenv("HOME");
-        if (home == nullptr || home[0] == '\0') {
+        if (home.empty()) {
             return;
         }
         StringBuilder path;
-        path << StringView(home) << StringView(u8"/.ssh/config");
+        path << home << StringView(u8"/.ssh/config");
         const int fd = open(path.cStr(), O_RDONLY | O_CLOEXEC);
         if (fd < 0) {
             return;
@@ -336,6 +360,27 @@ namespace {
         {
             pthread_mutex_init(&mutex, nullptr);
             pthread_cond_init(&changed, nullptr);
+            const char* const homeEnv = getenv("HOME");
+            if (homeEnv != nullptr) {
+                copyInto(home, sizeof(home), StringView(homeEnv));
+            }
+        }
+
+        // The pool's Disposer runs this before the arena frees the probe's
+        // memory: stop the worker, wake it out of the interval wait, and
+        // join it - no detached thread outliving the mutex/cond/targets it
+        // reads (B2). watch() and this both run on the main thread.
+        ~BookmarkProbeImpl() {
+            pthread_mutex_lock(&mutex);
+            stdAtomicStore(&stopping, true, MemoryOrder::Release);
+            const bool join = threadStarted;
+            pthread_cond_broadcast(&changed);
+            pthread_mutex_unlock(&mutex);
+            if (join) {
+                pthread_join(thread, nullptr);
+            }
+            pthread_mutex_destroy(&mutex);
+            pthread_cond_destroy(&changed);
         }
 
         void watch(const BookmarkShelf& shelf) override {
@@ -367,15 +412,18 @@ namespace {
             targetCount = count;
             pending = true;
             pthread_cond_signal(&changed);
-            const bool start = !started && count != 0;
-            started = started || start;
+            const bool start = !threadStarted && count != 0 && !stopping;
             pthread_mutex_unlock(&mutex);
             if (start) {
+                // The doorbell must exist before the thread can signal it.
                 doorbell = composer.platform->createLoopWake(*composer.pool, *this);
-                pthread_t thread;
+                pthread_mutex_lock(&mutex);
+                // A failed create leaves threadStarted false, so the next
+                // watch() tries again rather than latching forever.
                 if (pthread_create(&thread, nullptr, run, this) == 0) {
-                    pthread_detach(thread);
+                    threadStarted = true;
                 }
+                pthread_mutex_unlock(&mutex);
             }
         }
 
@@ -413,13 +461,17 @@ namespace {
             StringBuilder port;
             for (;;) {
                 pthread_mutex_lock(&mutex);
-                while (!pending) {
+                while (!pending && !stopping) {
                     timespec until;
                     clock_gettime(CLOCK_REALTIME, &until);
                     until.tv_sec += bookmarkProbeIntervalSeconds;
                     if (pthread_cond_timedwait(&changed, &mutex, &until) == ETIMEDOUT) {
                         break;
                     }
+                }
+                if (stopping) {
+                    pthread_mutex_unlock(&mutex);
+                    return;
                 }
                 pending = false;
                 const size_t count = targetCount;
@@ -430,9 +482,14 @@ namespace {
 
                 bool moved = false;
                 for (size_t at = 0; at < count; ++at) {
+                    // No lock held here: no new lookup or connect starts
+                    // after stop.
+                    if (stdAtomicFetch(&stopping, MemoryOrder::Relaxed)) {
+                        return;
+                    }
                     assign(host, StringView(round[at].host));
                     assign(port, StringView(round[at].port));
-                    readSshConfig(output);
+                    readSshConfig(StringView(home), output);
                     if (!sshConfigTarget(StringView(output), StringView(round[at].host), host, port)) {
                         // Behind a proxy: nothing a direct connection
                         // could tell, so no answer at all.
@@ -441,7 +498,7 @@ namespace {
                     if (StringView(port).empty()) {
                         assign(port, StringView(u8"22"));
                     }
-                    const bool answers = hostAnswers(host.cStr(), port.cStr(), connectTimeoutMs);
+                    const bool answers = hostAnswers(host.cStr(), port.cStr(), connectTimeoutMs, &stopping);
                     pthread_mutex_lock(&mutex);
                     for (size_t live = 0; live < targetCount; ++live) {
                         Target& target = targets[live];
@@ -453,19 +510,26 @@ namespace {
                     }
                     pthread_mutex_unlock(&mutex);
                 }
-                if (moved && doorbell != nullptr) {
+                if (moved && doorbell != nullptr && !stdAtomicFetch(&stopping, MemoryOrder::Relaxed)) {
                     doorbell->signal();
                 }
             }
         }
 
         Composer& composer;
+        // Captured once on the main thread; immutable afterwards, so the
+        // worker reads it without a lock.
+        char home[PATH_MAX] = {};
         mutable pthread_mutex_t mutex;
         pthread_cond_t changed;
         Target targets[probeTargets];
         size_t targetCount = 0;
         bool pending = false;
-        bool started = false;
+        pthread_t thread{};
+        bool threadStarted = false;
+        // Written under mutex with a Release store; the worker's
+        // interruptible waits read it lock-free with an atomic fetch.
+        bool stopping = false;
         plt::LoopWake* doorbell = nullptr;
     };
 }

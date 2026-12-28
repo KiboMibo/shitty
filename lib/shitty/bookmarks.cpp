@@ -18,6 +18,7 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -396,39 +397,50 @@ namespace {
         return text.empty() || text[0] == '#';
     }
 
-    bool writeWhole(StringView path, StringView content) {
-        Buffer pathBuf{path};
-        // The directory may not be there yet - a user who never wrote a
-        // config has no config directory - and one level is all a
-        // default path ever needs.
-        size_t slash = path.length();
-        while (slash > 0 && path[slash - 1] != '/') {
-            --slash;
-        }
-        if (slash > 1) {
-            Buffer directory{StringView(path.data(), slash - 1)};
-            if (::mkdir(directory.cStr(), 0755) < 0 && errno != EEXIST) {
+    // mkdir -p for every parent of `path`; EEXIST is the normal case.
+    bool makeParents(StringView path) {
+        for (size_t at = 1; at < path.length(); ++at) {
+            if (path[at] != '/') {
+                continue;
+            }
+            Buffer dir{StringView(path.data(), at)};
+            if (::mkdir(dir.cStr(), 0755) < 0 && errno != EEXIST) {
                 return false;
             }
         }
+        return true;
+    }
+
+    bool writeWhole(StringView path, StringView content) {
+        if (!makeParents(path)) {
+            return false;
+        }
+        // mkstemp: unpredictable name, O_CREAT|O_EXCL (a symlink at the final
+        // component fails with EEXIST), created 0600; fchmod pins the mode
+        // regardless of umask. fsync before rename; unlink on every failure.
         StringBuilder tmpPath;
-        tmpPath << path << StringView(u8".tmp.") << (i64)(getpid());
+        tmpPath << path << StringView(u8".tmp.XXXXXX");
         Buffer tmpPathBuf{StringView(tmpPath)};
+        char* const tmpName = tmpPathBuf.cStr();
+        const int rawFd = ::mkstemp(tmpName);
+        if (rawFd < 0) {
+            return false;
+        }
         try {
-            const int rawFd = ::open(tmpPathBuf.cStr(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (rawFd < 0) {
-                Errno().raise(StringBuilder() << StringView(u8"open() failed"));
-            }
             ScopedFD fd(rawFd);
+            if (::fchmod(rawFd, 0600) < 0) {
+                Errno().raise(StringBuilder() << StringView(u8"fchmod() failed"));
+            }
             fd.write(content.data(), content.length());
             fd.fsync();
             fd.close();
         } catch (Exception&) {
-            ::unlink(tmpPathBuf.cStr());
+            ::unlink(tmpName);
             return false;
         }
-        if (::rename(tmpPathBuf.cStr(), pathBuf.cStr()) < 0) {
-            ::unlink(tmpPathBuf.cStr());
+        Buffer pathBuf{path};
+        if (::rename(tmpName, pathBuf.cStr()) < 0) {
+            ::unlink(tmpName);
             return false;
         }
         return true;

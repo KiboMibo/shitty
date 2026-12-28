@@ -15,9 +15,12 @@
 #include <std/sys/fd.h>
 #include <std/sys/throw.h>
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace stl;
@@ -145,6 +148,20 @@ namespace {
         outKey = key.stripSpace();
         return true;
     }
+
+    // mkdir -p for every parent of `path`; EEXIST is the normal case.
+    bool makeParents(StringView path) {
+        for (size_t at = 1; at < path.length(); ++at) {
+            if (path[at] != '/') {
+                continue;
+            }
+            Buffer dir{StringView(path.data(), at)};
+            if (::mkdir(dir.cStr(), 0755) < 0 && errno != EEXIST) {
+                return false;
+            }
+        }
+        return true;
+    }
 }
 
 bool loadQuickFrame(StringView path, QuickFrame& out) {
@@ -207,9 +224,16 @@ bool loadQuickFrame(StringView path, QuickFrame& out) {
 }
 
 bool saveQuickFrame(StringView path, const QuickFrame& frame) {
+    if (!makeParents(path)) {
+        return false;
+    }
+    // mkstemp: unpredictable name, O_CREAT|O_EXCL (a symlink at the final
+    // component fails with EEXIST), created 0600; fchmod pins the mode
+    // regardless of umask. fsync before rename; unlink on every failure.
     StringBuilder tmpPath;
-    tmpPath << path << StringView(u8".tmp.") << (i64)(getpid());
+    tmpPath << path << StringView(u8".tmp.XXXXXX");
     Buffer tmpPathBuf{StringView(tmpPath)};
+    char* const tmpName = tmpPathBuf.cStr();
 
     StringBuilder content;
     content << StringView(u8"x-points=") << (i64)(frame.x) << StringView(u8"\n");
@@ -217,24 +241,27 @@ bool saveQuickFrame(StringView path, const QuickFrame& frame) {
     content << StringView(u8"width-points=") << (i64)(frame.width) << StringView(u8"\n");
     content << StringView(u8"height-points=") << (i64)(frame.height) << StringView(u8"\n");
 
+    const int rawFd = ::mkstemp(tmpName);
+    if (rawFd < 0) {
+        return false;
+    }
     try {
-        const int rawFd = ::open(tmpPathBuf.cStr(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (rawFd < 0) {
-            Errno().raise(StringBuilder() << StringView(u8"open() failed"));
-        }
         ScopedFD fd(rawFd);
+        if (::fchmod(rawFd, 0600) < 0) {
+            Errno().raise(StringBuilder() << StringView(u8"fchmod() failed"));
+        }
         const StringView written(content);
         fd.write(written.data(), written.length());
         fd.fsync();
         fd.close();
     } catch (Exception&) {
-        ::unlink(tmpPathBuf.cStr());
+        ::unlink(tmpName);
         return false;
     }
 
     Buffer pathBuf{path};
-    if (::rename(tmpPathBuf.cStr(), pathBuf.cStr()) < 0) {
-        ::unlink(tmpPathBuf.cStr());
+    if (::rename(tmpName, pathBuf.cStr()) < 0) {
+        ::unlink(tmpName);
         return false;
     }
     return true;

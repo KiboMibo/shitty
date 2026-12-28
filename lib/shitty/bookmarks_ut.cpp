@@ -14,8 +14,10 @@
 #include <std/ios/fs_utils.h>
 #include <std/lib/buffer.h>
 
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace stl;
@@ -39,6 +41,27 @@ namespace {
     void parse(StringView text, Vector<Bookmark>& out, u64& nextId) {
         static ObjPool::Ref pool = ObjPool::fromMemory();
         parseBookmarks(text, StringView(u8"shitty"), StringView(u8"bookmarks.toml"), *pool, nextId, out);
+    }
+
+    // The directory holds exactly `name` (nothing when `name` is empty),
+    // "." and ".." aside - proves no temporary file survived the write.
+    void insistOnlyEntry(StringView dir, StringView name) {
+        Buffer dirBuf{dir};
+        DIR* const d = opendir(dirBuf.cStr());
+        STD_INSIST(d != nullptr);
+        size_t count = 0;
+        bool found = false;
+        while (const dirent* entry = readdir(d)) {
+            const StringView entryName(entry->d_name);
+            if (entryName == StringView(u8".") || entryName == StringView(u8"..")) {
+                continue;
+            }
+            ++count;
+            found = found || entryName == name;
+        }
+        closedir(d);
+        STD_INSIST(count == (name.empty() ? 0 : 1));
+        STD_INSIST(name.empty() || found);
     }
 }
 
@@ -529,5 +552,37 @@ STD_TEST_SUITE(Bookmarks) {
             STD_INSIST(unlink(file.cStr()) == 0);
             STD_INSIST(rmdir(dirBuf.cStr()) == 0);
         }
+    }
+
+    // B12: two missing directory levels are created, the file is private
+    // (0600 regardless of umask), and the successful save leaves no
+    // temporary sibling behind.
+    STD_TEST(PinningCreatesNestedDirectoriesAndAPrivateFile) {
+        StringBuilder dir;
+        makeTempDir(dir);
+        StringBuilder path;
+        path << StringView(dir) << StringView(u8"/a/b/bookmarks.toml");
+        static ObjPool::Ref pool = ObjPool::fromMemory();
+        BookmarkShelf shelf;
+        shelf.path = pool->intern(StringView(path));
+        u64 id = 0;
+        STD_INSIST(pinBookmark(shelf, *pool, StringView(), Bookmark{0, StringView(u8"a"), StringView(u8"ssh a"), StringView()}, id));
+        STD_INSIST(id != 0);
+        Buffer pathBuf{StringView(path)};
+        struct stat info{};
+        STD_INSIST(stat(pathBuf.cStr(), &info) == 0);
+        STD_INSIST((info.st_mode & 0777) == 0600);
+        StringBuilder parent;
+        parent << StringView(dir) << StringView(u8"/a/b");
+        insistOnlyEntry(StringView(parent), StringView(u8"bookmarks.toml"));
+        StringBuilder a;
+        a << StringView(dir) << StringView(u8"/a");
+        Buffer bBuf{StringView(parent)};
+        Buffer aBuf{StringView(a)};
+        Buffer dirBuf{StringView(dir)};
+        STD_INSIST(unlink(pathBuf.cStr()) == 0);
+        STD_INSIST(rmdir(bBuf.cStr()) == 0);
+        STD_INSIST(rmdir(aBuf.cStr()) == 0);
+        STD_INSIST(rmdir(dirBuf.cStr()) == 0);
     }
 }
