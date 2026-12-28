@@ -59,3 +59,6 @@ void sidebarFolderMembers(Composer& composer, const stl::Vector<stl::StringView>
 // What the row is called in the list: the bookmark's title, the tab's
 // name, the pane's title, or the brand.
 stl::StringView sidebarRowTitle(Composer& composer, const TabRow& row);
+// A bookmarks writer returned false: say so on stderr, naming the action
+// and the file (or its absence). Shared by both lists; no UI here.
+void sidebarWarnNotSaved(Composer& composer, stl::StringView action);

@@ -148,6 +148,18 @@ double sidebarTabsListTop();
 double sidebarTabsLineTop(size_t line);
 double sidebarTabsLineHeight(size_t line);
 
+// The scrollable list's pure half and the status-palette contrast
+// decision, defined in ui_sidebar_tabs.mm. Declared here rather than in
+// ui_sidebar_tabs.h because they are the module's own business and
+// nobody else's; the pattern is sidebarTabsRowAtHeights above.
+double sidebarScrollContentHeight(const double* heights, size_t count);
+double sidebarScrollMax(double contentHeight, double viewportHeight);
+double sidebarScrollClamp(double offset, double maxScroll);
+double sidebarScrollRowOffset(double current, double panelHeight, double topInset, const double* heights, size_t count, size_t at);
+double sidebarLuminance(Color c);
+double sidebarContrast(Color a, Color b);
+bool sidebarUseDarkStatus(Color background);
+
 // The icons on the folder and branch lines: whether a face carries a
 // code point at all, how much ink one actually leaves when drawn, and
 // where a line's text starts once the icon column is or is not there.
@@ -917,6 +929,76 @@ STD_TEST_SUITE(SidebarTabsUi) {
 
         STD_INSIST(composer.chromeReserve(ChromeSide::Left) == 400);
         STD_INSIST(composer.geometry.columns == 150);
+    }
+}
+
+// The scrollable list's contract: an overflowing list clamps its offset
+// from both sides, every row - the "+" row included - is reachable by
+// scrolling, and a short list never scrolls at all. Premise-first: the
+// overflow and the unreachable-at-rest row are asserted before the
+// scrolling is, so a degenerate fixture cannot pass silently.
+STD_TEST_SUITE(SidebarScroll) {
+    STD_TEST(OffsetClampsAndRowTwentyFiveIsReachable) {
+        const double row = sidebarTabsRowHeight();
+        const double top = sidebarTabsListTop();
+        const size_t count = 30;
+        double heights[30];
+        for (size_t i = 0; i < count; ++i) {
+            heights[i] = row;
+        }
+        const double panel = 600;
+        const double content = sidebarScrollContentHeight(heights, count);
+        const double maxScroll = sidebarScrollMax(content, panel);
+        // Premises: the list overflows, and row 25 is NOT reachable at rest.
+        STD_INSIST(maxScroll > 0);
+        const double row25Mid = top + 25.5 * row;
+        STD_INSIST(sidebarTabsRowAtHeights(panel, row25Mid, heights, count, 0) == -1);
+
+        // Clamping from both sides and the middle.
+        STD_INSIST(sidebarScrollClamp(-5, maxScroll) == 0);
+        STD_INSIST(sidebarScrollClamp(1e9, maxScroll) == maxScroll);
+        STD_INSIST(sidebarScrollClamp(100, maxScroll) == 100);
+
+        // Scrolling row 25 into view makes it hit-testable and fully visible.
+        const double offset = sidebarScrollRowOffset(0, panel, 0, heights, count, 25);
+        STD_INSIST(offset > 0 && offset <= maxScroll);
+        STD_INSIST(sidebarTabsRowAtHeights(panel + offset, row25Mid, heights, count, 0) == 25);
+        const double row25Top = top + 25 * row;
+        STD_INSIST(row25Top - offset >= 0);
+        STD_INSIST(row25Top + row - offset <= panel);
+
+        // The "+" row (index count) is reachable at the bottom.
+        const double plusOffset = sidebarScrollRowOffset(0, panel, 0, heights, count, count);
+        STD_INSIST(plusOffset == maxScroll);
+        STD_INSIST(sidebarTabsRowAtHeights(panel + plusOffset, top + (double)(count) * row + row / 2, heights, count, 0) == (long long)(count));
+    }
+
+    STD_TEST(ShortListNeverScrolls) {
+        const double row = sidebarTabsRowHeight();
+        double heights[2] = {row, row};
+        const double content = sidebarScrollContentHeight(heights, 2);
+        STD_INSIST(sidebarScrollMax(content, 600) == 0);
+        STD_INSIST(sidebarScrollRowOffset(0, 600, 0, heights, 2, 1) == 0);
+    }
+
+    STD_TEST(StatusColorsKeepContrastOnLightAndDark) {
+        const Color light{245, 245, 245};
+        const Color dark{46, 52, 64};
+        STD_INSIST(sidebarUseDarkStatus(light));
+        STD_INSIST(!sidebarUseDarkStatus(dark));
+        // The dark palette chosen for light backgrounds clears 3:1 against it.
+        const Color darkGreen{0x2e, 0x7d, 0x4f};
+        const Color darkAmber{0x9a, 0x6b, 0x1f};
+        const Color darkRed{0x8f, 0x3b, 0x34};
+        const Color darkBlue{0x2f, 0x6f, 0xbf};
+        STD_INSIST(sidebarContrast(darkGreen, light) >= 3.0);
+        STD_INSIST(sidebarContrast(darkAmber, light) >= 3.0);
+        STD_INSIST(sidebarContrast(darkRed, light) >= 3.0);
+        STD_INSIST(sidebarContrast(darkBlue, light) >= 3.0);
+        // The original light palette clears 3:1 against the dark panel.
+        STD_INSIST(sidebarContrast(Color{0x7f, 0xe0, 0xa8}, dark) >= 3.0);
+        // Premise: the two backgrounds are far apart in luminance.
+        STD_INSIST(sidebarLuminance(light) - sidebarLuminance(dark) > 0.5);
     }
 }
 
