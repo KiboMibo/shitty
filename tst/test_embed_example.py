@@ -1511,3 +1511,33 @@ class CellSizeTest(unittest.TestCase):
         self.assertEqual(gridgens[2], gridgens[1])
         self.assertEqual(result.lines[0].rstrip(), "hello")
         self.assertEqual(result.cursor, (5, 0))
+
+    def test_mouse_keeps_cell_coordinates_after_cellsize(self):
+        # The core maps pixels through the cell pixel size; the facade's
+        # contract is cell coordinates, so a drag must select the same span
+        # at 8x16 as at the 1x1 the terminal is born with.
+        result = run_example(
+            b"grab me",
+            input_script=[
+                "cellsize 8 16",
+                "button 0 1 0 0 0 1.0",
+                "motion 4 0 0",
+                "button 0 0 4 0 0 1.2",
+                "selected",
+            ],
+        )
+        self.assertIn("clipboard 0: grab", result.events)
+        self.assertIn("selected: 0,0 0,1 0,2 0,3", result.events)
+
+    def test_tracked_button_reports_cells_and_pixels_after_cellsize(self):
+        # SGR reports the cell, 1-based; SGR pixels reports the true pixel.
+        sgr = run_example(
+            b"\x1b[?1000h\x1b[?1006h",
+            input_script=["cellsize 8 16", "button 0 1 2 1 0 1.0"],
+        )
+        self.assertEqual(sgr.replies, b"\x1b[<0;3;2M")
+        pixels = run_example(
+            b"\x1b[?1000h\x1b[?1016h",
+            input_script=["cellsize 8 16", "button 0 1 2 1 0 1.0"],
+        )
+        self.assertEqual(pixels.replies, b"\x1b[<0;17;17M")

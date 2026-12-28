@@ -946,8 +946,11 @@ int shitty_vt_mouse_button(shitty_vt* vt, int button, int pressed, int32_t colum
     plt::PointerButtonInput input;
     input.button = (plt::PointerButton)(button);
     input.pressed = pressed != 0;
-    input.pixelX = column;
-    input.pixelY = row;
+    // The core maps pixels to cells through the window's cell pixel size.
+    // The contract here is cell coordinates, so scale by it - identity at
+    // the 1x1 the facade is born with, correct at any size an embedder sets.
+    input.pixelX = column * vt->geometry.cellPixelWidth;
+    input.pixelY = row * vt->geometry.cellPixelHeight;
     input.modifiers = modifiers;
     input.time = time;
     const bool consumed = vt->terminal->pointerButton(input);
@@ -957,8 +960,8 @@ int shitty_vt_mouse_button(shitty_vt* vt, int button, int pressed, int32_t colum
 
 int shitty_vt_mouse_motion(shitty_vt* vt, int32_t column, int32_t row, uint16_t modifiers) {
     plt::PointerMotionInput input;
-    input.pixelX = column;
-    input.pixelY = row;
+    input.pixelX = column * vt->geometry.cellPixelWidth;
+    input.pixelY = row * vt->geometry.cellPixelHeight;
     input.modifiers = modifiers;
     const bool consumed = vt->terminal->pointerMotion(input);
     ++vt->gridGeneration;
@@ -969,8 +972,8 @@ int shitty_vt_mouse_scroll(shitty_vt* vt, double dx, double dy, int32_t column, 
     plt::ScrollInput input;
     input.x = dx;
     input.y = dy;
-    input.pixelX = column;
-    input.pixelY = row;
+    input.pixelX = column * vt->geometry.cellPixelWidth;
+    input.pixelY = row * vt->geometry.cellPixelHeight;
     input.modifiers = modifiers;
     const bool consumed = vt->terminal->scroll(input);
     ++vt->gridGeneration;
@@ -1239,10 +1242,12 @@ void shitty_vt_set_cell_pixel_size(shitty_vt* vt, uint16_t width_px, uint16_t he
         return;
     }
     vt->geometry.setCellPixelSize(width_px, height_px);
-    // Recompute pixelWidth/pixelHeight without a host callback: the grid
-    // is unchanged, the pixels are exact multiples of the new cell.
-    vt->geometry.resize((u16)(vt->geometry.columns * width_px), (u16)(vt->geometry.rows * height_px), nullptr);
-    vt->terminal->presentationInvalidated();
+    // Commit through the host callback: the core's pane geometry is a copy
+    // adopted by paneResized(), and the mouse mappings clamp against its
+    // pixel extent. The grid is unchanged (exact multiples), so resizeGrid()
+    // rebuilds nothing - it re-exposes and redraws, which is exactly what
+    // presentationInvalidated() would have done.
+    vt->geometry.resize((u16)(vt->geometry.columns * width_px), (u16)(vt->geometry.rows * height_px), vt->host);
     ++vt->gridGeneration;
 }
 
