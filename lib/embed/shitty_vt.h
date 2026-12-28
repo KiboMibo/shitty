@@ -23,6 +23,8 @@
 #define SHITTY_VT_ATTR_CONCEAL (1u << 5)
 #define SHITTY_VT_ATTR_STRIKE (1u << 6)
 #define SHITTY_VT_ATTR_OVERLINE (1u << 7)
+#define SHITTY_VT_ATTR_SELECTED (1u << 8)
+#define SHITTY_VT_ATTR_HYPERLINK (1u << 9)
 
 /* shitty_vt_modes() bits */
 #define SHITTY_VT_MODE_ALT_SCREEN (1u << 0)
@@ -472,6 +474,79 @@ extern "C" {
      * they cover is still underneath - draw them last. A preview too
      * wide for the row is clipped to it, keeping the freshest input. */
     void shitty_vt_preedit_cells(shitty_vt*, shitty_vt_cell_fn, void* user);
+
+    /* Selection. has_selection reports whether one exists; clear_selection
+     * drops it and re-exposes the grid so the next frame paints without the
+     * highlight. Selected cells carry SHITTY_VT_ATTR_SELECTED in
+     * shitty_vt_each_cell and shitty_vt_row_cells, with the same membership
+     * the product paints. */
+    int shitty_vt_has_selection(const shitty_vt*);
+    void shitty_vt_clear_selection(shitty_vt*);
+
+    /* The OSC 8 hyperlink URI of one cell: its byte length, 0 when the cell
+     * carries none. Writes min(cap, len) bytes to out when out is not null
+     * and cap is positive; the bytes are not NUL terminated. row and column
+     * are view coordinates, following the scrollback like
+     * shitty_vt_each_cell. A linked cell carries SHITTY_VT_ATTR_HYPERLINK. */
+    size_t shitty_vt_cell_hyperlink(const shitty_vt*, uint16_t row, uint16_t column, uint8_t* out, size_t cap);
+
+    /* Colors are 0x00BBGGRR, matching shitty_vt_cell. The setters take the
+     * terminal's own OSC color path, so resolved cell colors and OSC query
+     * answers agree and the application title is untouched; colors_get
+     * reads the live colors back. */
+    void shitty_vt_set_default_colors(shitty_vt*, uint32_t fg, uint32_t bg, uint32_t cursor);
+    void shitty_vt_set_palette_color(shitty_vt*, uint8_t index, uint32_t rgb);
+    typedef struct shitty_vt_colors {
+        uint32_t foreground;
+        uint32_t background;
+        uint32_t cursor;
+        uint32_t selection_fg;
+        uint32_t selection_bg;
+    } shitty_vt_colors;
+    void shitty_vt_colors_get(const shitty_vt*, shitty_vt_colors* out);
+
+    /* Monotonic identities for GPU damage skipping. row_generation is the
+     * visible row's never-repeating id - fresh whenever the row's cells
+     * change, moving with the row through scrolls - and 0 for a row out of
+     * range. grid_generation bumps on every embedder-driven grid, scroll,
+     * cursor, selection or color change; it is conservative and may bump
+     * without a visible change, but never misses one. */
+    uint64_t shitty_vt_row_generation(const shitty_vt*, uint16_t row);
+    uint64_t shitty_vt_grid_generation(const shitty_vt*);
+
+    /* One sixel image as straight (non-premultiplied) RGBA at the native
+     * patch resolution: painted pixels are opaque palette entries (alpha
+     * 255), unpainted pixels are (0,0,0,0) and keep the cell background
+     * underneath.
+     *
+     * id is a content hash: identical pixels hash identically across frames
+     * and scrolls, so a texture cache keyed on id dedupes. Only the visible
+     * portion of a scrolled image is reported - the top row is clamped to
+     * the view and cell_rows counts visible rows. rgba holds
+     * width_px * height_px * 4 bytes and is valid only for the duration of
+     * the callback. */
+    typedef struct shitty_vt_image {
+        uint64_t id;
+        uint16_t row;          /* top visible cell row */
+        uint16_t column;       /* left visible cell column */
+        uint16_t cell_rows;
+        uint16_t cell_columns;
+        uint32_t width_px;     /* cell_columns * 6 */
+        uint32_t height_px;    /* cell_rows * 12 */
+        const uint8_t* rgba;
+    } shitty_vt_image;
+    typedef void (*shitty_vt_image_fn)(void* user, const shitty_vt_image* image);
+    void shitty_vt_each_image(const shitty_vt*, shitty_vt_image_fn fn, void* user);
+
+    /* The pixel size of one cell, which the terminal reports to its
+     * applications (CSI 14/16 t, winsize, pixel mouse). Zero on either axis
+     * is refused. The grid's columns and rows are unchanged. */
+    void shitty_vt_set_cell_pixel_size(shitty_vt*, uint16_t width_px, uint16_t height_px);
+
+    /* The current title: its byte length, written to out like
+     * shitty_vt_cell_hyperlink. Captured even when no title_changed
+     * callback is armed. */
+    size_t shitty_vt_title(const shitty_vt*, uint8_t* out, size_t cap);
 #ifdef __cplusplus
 }
 #endif

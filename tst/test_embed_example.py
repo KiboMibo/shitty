@@ -1301,3 +1301,213 @@ class DriverEdgeTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0)
             self.assertTrue(result.stdout.startswith(b"stdin-data "))
+
+
+# Register 1 painted pure red across exactly one 6x12 cell, copied from
+# tst/test_sixel.py: two full bands, six columns each.
+RED_CELL = b"\x1bPq#1;2;100;0;0#1!6~-!6~\x1b\\"
+
+
+def image_fields(line):
+    head, rgba = line[len("image: "):].split("rgba=", 1)
+    fields = dict(field.split("=", 1) for field in head.split())
+    fields["rgba"] = rgba
+    return fields
+
+
+@unittest.skipUnless(EXAMPLE_PRESENT, f"the embedding example is not built: {EXAMPLE}")
+class SelectionTest(unittest.TestCase):
+    """Selection visibility: the query, the cell flag, and the clear."""
+
+    def test_drag_flags_cells_and_clear_drops_them(self):
+        result = run_example(
+            b"grab me",
+            input_script=[
+                "hasel",
+                "button 0 1 0 0 0 1.0",
+                "motion 4 0 0",
+                "button 0 0 4 0 0 1.2",
+                "hasel",
+                "selected",
+                "clearsel",
+                "hasel",
+            ],
+        )
+        self.assertEqual(result.events[0], "has-selection: 0")
+        self.assertIn("clipboard 0: grab", result.events)
+        self.assertIn("has-selection: 1", result.events)
+        # The drag selects cols 0..3, the span the clipboard test copies.
+        self.assertIn("selected: 0,0 0,1 0,2 0,3", result.events)
+        self.assertEqual(result.events[-1], "has-selection: 0")
+
+
+@unittest.skipUnless(EXAMPLE_PRESENT, f"the embedding example is not built: {EXAMPLE}")
+class HyperlinkTest(unittest.TestCase):
+    """OSC 8 hyperlinks: the cell flag and the URI getter."""
+
+    def test_linked_cells_flag_and_carry_the_uri(self):
+        result = run_example(
+            b"\x1b]8;;https://example.test/x\x1b\\LINK\x1b]8;;\x1b\\",
+            input_script=["links", "link 0 0", "link 0 9"],
+        )
+        self.assertIn("hyperlinked: 0,0 0,1 0,2 0,3", result.events)
+        self.assertIn(
+            "hyperlink 0,0: len=22 text=https://example.test/x", result.events
+        )
+        # A plain cell carries no URI.
+        self.assertIn("hyperlink 0,9: len=0 text=", result.events)
+
+
+@unittest.skipUnless(EXAMPLE_PRESENT, f"the embedding example is not built: {EXAMPLE}")
+class PaletteTest(unittest.TestCase):
+    """Palette and default-color sync: resolved cells and OSC queries
+    read the same live state."""
+
+    def test_setters_move_live_colors_and_query_answers(self):
+        result = run_example(
+            b"\x1b[31mX",
+            input_script=[
+                "palette 1 ff0000",
+                "defaults 00ff00 000000 ffffff",
+                "colors-get",
+                "cellcolor 0 0",
+                "feed " + b"\x1b]4;1;?\x1b\\".hex(),
+            ],
+        )
+        colors_line = next(
+            line for line in result.events if line.startswith("colors-get: ")
+        )
+        fields = dict(
+            field.split("=", 1)
+            for field in colors_line[len("colors-get: "):].split()
+        )
+        # Colors are 0x00BBGGRR: ff0000 is blue, 00ff00 is green.
+        self.assertEqual(fields["fg"], "0000ff00")
+        self.assertEqual(fields["bg"], "00000000")
+        self.assertEqual(fields["cursor"], "00ffffff")
+        # No explicit selection colors were set, so they follow the defaults.
+        self.assertEqual(fields["sel_fg"], fields["fg"])
+        self.assertEqual(fields["sel_bg"], fields["bg"])
+        # The X cell asked for index 1; it now resolves to blue.
+        self.assertIn("cellcolor 0,0: fg=00ff0000 bg=00000000", result.events)
+        # The query reads the same live palette, serialized 16-bit.
+        self.assertEqual(result.replies, b"\x1b]4;1;rgb:0000/0000/ffff\x1b\\")
+
+
+@unittest.skipUnless(EXAMPLE_PRESENT, f"the embedding example is not built: {EXAMPLE}")
+class GenerationTest(unittest.TestCase):
+    """Row and grid identities for GPU damage skipping."""
+
+    def test_feed_bumps_grid_and_mutated_row(self):
+        result = run_example(
+            b"hello",
+            input_script=[
+                "gridgen",
+                "gridgen",
+                "rowgen 0",
+                "feed " + b"X".hex(),
+                "gridgen",
+                "rowgen 0",
+                "rowgen 999",
+            ],
+        )
+        gridgens = [
+            int(line.split(": ")[1])
+            for line in result.events
+            if line.startswith("gridgen: ")
+        ]
+        rowgens = [
+            int(line.split(": ")[1])
+            for line in result.events
+            if line.startswith("rowgen 0: ")
+        ]
+        # Readers never bump.
+        self.assertEqual(gridgens[0], gridgens[1])
+        self.assertGreater(gridgens[2], gridgens[1])
+        # The feed mutated row 0, so its identity is fresh.
+        self.assertNotEqual(rowgens[0], rowgens[1])
+        self.assertIn("rowgen 999: 0", result.events)
+
+
+@unittest.skipUnless(EXAMPLE_PRESENT, f"the embedding example is not built: {EXAMPLE}")
+class ImageTest(unittest.TestCase):
+    """Sixel export as straight RGBA at native patch resolution."""
+
+    def test_one_cell_image_exports_red_pixels(self):
+        result = run_example(
+            b"\x1b[?25l" + RED_CELL,
+            input_script=["images", "images"],
+        )
+        images = [
+            image_fields(line)
+            for line in result.events
+            if line.startswith("image: ")
+        ]
+        self.assertEqual(len(images), 2)
+        for fields in images:
+            self.assertEqual(fields["row"], "0")
+            self.assertEqual(fields["col"], "0")
+            self.assertEqual(fields["cell_rows"], "1")
+            self.assertEqual(fields["cell_cols"], "1")
+            self.assertEqual(fields["w"], "6")
+            self.assertEqual(fields["h"], "12")
+            self.assertEqual(fields["rgba"], "ff0000ff" * 72)
+        # Content hash: identical pixels, identical id across reads.
+        self.assertEqual(images[0]["id"], images[1]["id"])
+
+    def test_two_row_image_groups_vertically(self):
+        result = run_example(
+            b"\x1b[?25l\x1bPq#1;2;100;0;0#1!6~-!6~-!6~-!6~\x1b\\",
+            input_script=["images"],
+        )
+        images = [
+            image_fields(line)
+            for line in result.events
+            if line.startswith("image: ")
+        ]
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0]["cell_rows"], "2")
+        self.assertEqual(images[0]["h"], "24")
+        self.assertEqual(images[0]["rgba"], "ff0000ff" * 144)
+
+
+@unittest.skipUnless(EXAMPLE_PRESENT, f"the embedding example is not built: {EXAMPLE}")
+class TitleTest(unittest.TestCase):
+    """The title getter, captured alongside the callback."""
+
+    def test_osc_title_is_readable(self):
+        result = run_example(
+            b"\x1b]2;hello title\x1b\\",
+            input_script=["gettitle"],
+        )
+        self.assertIn("title: hello title", result.events)
+        self.assertIn("gettitle: len=11 text=hello title", result.events)
+
+
+@unittest.skipUnless(EXAMPLE_PRESENT, f"the embedding example is not built: {EXAMPLE}")
+class CellSizeTest(unittest.TestCase):
+    """Cell pixel size: the grid is unchanged, the generation bumps.
+    CSI 16 t stays gated by allowWindowOps, which the facade leaves off,
+    so the protocol reply is not observable here."""
+
+    def test_cellsize_bumps_generation_and_keeps_grid(self):
+        result = run_example(
+            b"hello",
+            input_script=[
+                "gridgen",
+                "cellsize 8 16",
+                "gridgen",
+                "cellsize 0 0",
+                "gridgen",
+            ],
+        )
+        gridgens = [
+            int(line.split(": ")[1])
+            for line in result.events
+            if line.startswith("gridgen: ")
+        ]
+        self.assertGreater(gridgens[1], gridgens[0])
+        # Zero on either axis is refused: no bump.
+        self.assertEqual(gridgens[2], gridgens[1])
+        self.assertEqual(result.lines[0].rstrip(), "hello")
+        self.assertEqual(result.cursor, (5, 0))
