@@ -263,7 +263,7 @@ STD_TEST_SUITE(PlatformCocoaWindow) {
             }
             // A separator sits between Redo and Cut.
             const NSUInteger redoIndex = [edit indexOfItem:redo];
-            STD_INSIST(redoIndex + 2 < edit.numberOfItems);
+            STD_INSIST((NSInteger)(redoIndex + 2) < edit.numberOfItems);
             STD_INSIST([edit itemAtIndex:redoIndex + 1].separatorItem);
             STD_INSIST([edit itemAtIndex:redoIndex + 2].action == @selector(cut:));
 
