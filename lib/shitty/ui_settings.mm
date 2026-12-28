@@ -264,6 +264,7 @@ namespace {
 }
 @property(nonatomic, retain) NSColor* fill;
 @property(nonatomic, retain) NSColor* hoverFill;
+- (void)clearHover;
 @end
 
 @interface TerminalSettingsDocument: NSView
@@ -283,6 +284,7 @@ namespace {
 @property(nonatomic, retain) NSColor* restTint;
 @property(nonatomic, retain) NSColor* hoverTint;
 @property(nonatomic, retain) NSColor* hoverBg;
+- (void)clearHover;
 @end
 
 // NSTextField answers accessibilityValue from its own stringValue, which
@@ -623,6 +625,11 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     self.needsDisplay = YES;
 }
 
+- (void)clearHover {
+    hovered = NO;
+    self.needsDisplay = YES;
+}
+
 - (NSBackgroundStyle)interiorBackgroundStyle {
     return NSBackgroundStyleNormal;
 }
@@ -714,6 +721,12 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     self.needsDisplay = YES;
 }
 
+- (void)clearHover {
+    hovered = NO;
+    self.contentTintColor = restTint;
+    self.needsDisplay = YES;
+}
+
 - (void)drawRect:(NSRect)dirtyRect {
     if (hovered && self.enabled && hoverBg) {
         [hoverBg setFill];
@@ -776,8 +789,6 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
 
 - (void)dealloc {
     [self closePopover];
-    popover.delegate = nil;
-    [popover release];
     [allFamilies release];
     [monoFamilies release];
     [filtered release];
@@ -795,7 +806,7 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     filterField.placeholderString = @"Filter fonts…";
     filterField.delegate = self;
     filterField.target = self;
-    filterField.action = @selector(applyTopOrTyped:);
+    filterField.action = @selector(rebuildFilter);
     filterField.sendsWholeSearchString = NO;
     [root addSubview:filterField];
 
@@ -877,9 +888,9 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
         popover = [[NSPopover alloc] init];
         popover.contentViewController = self;
         popover.behavior = NSPopoverBehaviorTransient;
-        popover.animates = YES;
         popover.delegate = self;
     }
+    popover.animates = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     if (popover.shown) {
         [popover performClose:nil];
         return;
@@ -903,8 +914,18 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
 }
 
 - (void)closePopover {
-    if (popover.shown) {
-        [popover performClose:nil];
+    if (popover) {
+        if (popover.shown) {
+            [popover performClose:nil];
+        }
+        popover.contentViewController = nil; // releases the popover's extra retain on self
+        popover.delegate = nil;
+        // Deferred free: cancelOperation: calls this from inside the popover's own
+        // field editor; releasing now would free the view whose method is still on
+        // the stack (the hazard ui_sidebar_tabs' popoverPick defers). The cycle is
+        // already broken above, so draining later is safe.
+        [popover autorelease];
+        popover = nil;
     }
 }
 
@@ -957,10 +978,6 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     [self rebuildFilter];
 }
 
-- (void)controlTextDidChange:(NSNotification*)notification {
-    [self rebuildFilter];
-}
-
 - (BOOL)control:(NSControl*)control textView:(NSTextView*)editor doCommandBySelector:(SEL)command {
     if (command == @selector(cancelOperation:)) {
         [self closePopover];
@@ -1004,9 +1021,11 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
 }
 
 - (void)selectPrimary:(NSString*)family {
-    [currentFonts removeObject:family];
+    if (currentFonts.count && [currentFonts.firstObject isEqualToString:family]) {
+        return; // already primary: nothing changes, no commit, no config write, no Replace alert
+    }
+    [currentFonts removeObject:family]; // family is not at 0 here, so this only drops duplicates at 1..n-1
     if (currentFonts.count) {
-        // Replace old primary, preserve any fallbacks.
         [currentFonts replaceObjectAtIndex:0 withObject:family];
     } else {
         [currentFonts addObject:family];
@@ -2082,6 +2101,12 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
 
 - (void)windowDidResignKey:(NSNotification*)notification {
     [self applyTheme];
+    [sidebar enumerateAvailableRowViewsUsingBlock:^(NSTableRowView* view, NSInteger row) {
+        [(TerminalSettingsTabRow*)view clearHover];
+    }];
+    for (TerminalSettingsRow* row in rows) {
+        [row->reset clearHover];
+    }
 }
 
 // All geometry in points from the content view's bounds; the system
@@ -2169,6 +2194,7 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     NSAppearance* const effective = window.effectiveAppearance ?: NSApp.effectiveAppearance;
     const BOOL dark = [effective bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]] == NSAppearanceNameDarkAqua;
     const BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    const BOOL contrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
     const BOOL key = window.isKeyWindow;
 
     windowGlass.hidden = panelGlass.hidden = reduce;
@@ -2184,8 +2210,8 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
             ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.055]
             : NSColor.controlBackgroundColor;
         NSColor* const cardBorder = dark
-            ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.09]
-            : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.08];
+            ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:contrast ? 0.25 : 0.09]
+            : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:contrast ? 0.25 : 0.08];
         NSColor* const inputBorder = dark
             ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.14]
             : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.16];
@@ -2193,8 +2219,8 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
             ? NSColor.textBackgroundColor
             : [NSColor colorWithSRGBRed:0.988 green:0.988 blue:0.992 alpha:1.0];
         NSColor* const rowDivider = dark
-            ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.075]
-            : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.07];
+            ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:contrast ? 0.25 : 0.075]
+            : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:contrast ? 0.25 : 0.07];
         NSColor* const panelEdgeColor = dark
             ? [NSColor colorWithSRGBRed:1.0 green:1.0 blue:1.0 alpha:0.12]
             : [NSColor colorWithSRGBRed:0.0 green:0.0 blue:0.0 alpha:0.10];
@@ -2231,7 +2257,7 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
         [tabHover release];
         tabHover = [[NSColor.labelColor colorWithAlphaComponent:0.07] retain];
         [tabText release];
-        tabText = [(key ? NSColor.whiteColor : NSColor.labelColor) retain];
+        tabText = [(key ? NSColor.alternateSelectedControlTextColor : NSColor.labelColor) retain];
 
         path.textColor = leftDim;
         pathIcon.contentTintColor = leftDim;
@@ -2253,7 +2279,7 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
         NSColor* const sessionFg = dark
             ? [NSColor colorWithSRGBRed:0.50 green:0.78 blue:1.0 alpha:1.0]
             : [NSColor colorWithSRGBRed:0.06 green:0.36 blue:0.72 alpha:1.0];
-        NSColor* const resetRest = NSColor.tertiaryLabelColor;
+        NSColor* const resetRest = contrast ? NSColor.secondaryLabelColor : NSColor.tertiaryLabelColor;
         NSColor* const resetHover = NSColor.labelColor;
         NSColor* const resetHoverBg = [NSColor.labelColor colorWithAlphaComponent:0.08];
 
@@ -2566,10 +2592,16 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
         return;
     }
     if (typed && row->kind == SettingKind::Color) {
-        value = normalizeColor(value);
-        if (!value) {
-            [self error:[row->title.stringValue stringByAppendingString:@": Enter three or six hex digits, for example #112233"] row:row typed:typed];
-            return;
+        NSString* trimmed = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        const bool optional = row->info.key == u8"sidebarColor" || row->info.key == u8"sidebarTabColor";
+        if (optional && !trimmed.length) {
+            value = nil; // nil removes the override -> Automatic (same path as the Reset button)
+        } else {
+            value = normalizeColor(value);
+            if (!value) {
+                [self error:[row->title.stringValue stringByAppendingString:@": Enter three or six hex digits, for example #112233"] row:row typed:typed];
+                return;
+            }
         }
     } else if (value && row->info.key == u8"colorScheme") {
         const TerminalColorScheme* scheme = TerminalColorScheme::find(utf8(value));
@@ -2589,7 +2621,10 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
             alert.messageText = assignment.commented ? @"Replace comments inside this list?" : @"Replace the environment template?";
             alert.informativeText = assignment.commented && environment ? @"Replace the environment template?" : row->title.stringValue;
             [alert addButtonWithTitle:@"Cancel"];
-            [alert addButtonWithTitle:@"Replace"];
+            NSButton* replace = [alert addButtonWithTitle:@"Replace"];
+            if (@available(macOS 11.0, *)) {
+                replace.hasDestructiveAction = YES;
+            }
             NSString* proposal = [[value copy] autorelease];
             [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
                 if (!shown) {
@@ -2628,7 +2663,12 @@ void createSettingsUi(ObjPool& owner, Composer& composer) {
     alert.messageText = @"Discard unsaved changes?";
     alert.informativeText = draft && draft->note.stringValue.length ? draft->note.stringValue : status.stringValue;
     [alert addButtonWithTitle:@"Keep Editing"];
-    [alert addButtonWithTitle:@"Discard"];
+    NSButton* discard = [alert addButtonWithTitle:@"Discard"];
+    if (@available(macOS 11.0, *)) {
+        discard.hasDestructiveAction = YES;
+    }
+    discard.keyEquivalent = @"d";
+    discard.keyEquivalentModifierMask = NSEventModifierFlagCommand;
     [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
         if (!shown) {
             return;
