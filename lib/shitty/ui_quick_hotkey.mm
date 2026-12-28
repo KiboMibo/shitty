@@ -14,8 +14,13 @@
 
 #include <plt/window.h>
 
+#include <lib/vterm/listener.h>
+
+#include <math.h>
+
 #include <std/alg/minmax.h>
 #include <std/ios/sys.h>
+#include <std/lib/buffer.h>
 #include <std/lib/vector.h>
 #include <std/mem/obj_pool.h>
 #include <std/str/builder.h>
@@ -88,6 +93,14 @@ namespace {
         // it under id, and reports every failure through name/disabledText.
         // Returns whether it ended up registered.
         bool registerHotkey(StringView chord, EventHotKeyID id, EventHotKeyRef& outRef, const char* name, const char* disabledText);
+        void rebind();
+        void noteHotkeyFailure(StringView chord, EventHotKeyID id, const char* disabledText);
+
+        struct CallConfigChanged final: public Listener {
+            explicit CallConfigChanged(QuickHotkeyUi* parent_) : parent(parent_) {}
+            void onListen(void*) override;
+            QuickHotkeyUi* parent;
+        };
 
         Composer& composer;
         EventHotKeyRef hotkeyRef = nullptr;
@@ -121,7 +134,17 @@ namespace {
         // chord parsed, since it needs no Carbon hotkey to work, only
         // the option.
         id<NSObject> resignKeyObserver = nil;
+        CallConfigChanged configChanged{this};
+        Buffer badQuickChord;
+        Buffer badFullscreenChord;
     };
+
+    static bool quickFramesNearlyEqual(NSRect a, NSRect b) {
+        return fabs(a.origin.x - b.origin.x) <= 2.0
+            && fabs(a.origin.y - b.origin.y) <= 2.0
+            && fabs(a.size.width - b.size.width) <= 2.0
+            && fabs(a.size.height - b.size.height) <= 2.0;
+    }
 
     static void toggleQuickWindowFullscreen(QuickHotkeyUi& self) {
         if (self.composer.window == nullptr || !self.composer.window->visible() || self.composer.window->info().iconified) {
@@ -146,8 +169,9 @@ namespace {
         if (screen == nil) {
             return;
         }
-        if (self.hasPriorFullscreenFrame && NSEqualRects(window.frame, self.appliedFullscreenFrame)) {
-            [window setFrame:self.priorFullscreenFrame display:YES animate:YES];
+        const BOOL reduceMotion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        if (self.hasPriorFullscreenFrame && quickFramesNearlyEqual(window.frame, self.appliedFullscreenFrame)) {
+            [window setFrame:self.priorFullscreenFrame display:YES animate:!reduceMotion];
             // Restored after the frame shrinks back, matching "corners
             // are round exactly while not covering the whole screen".
             self.composer.window->requestCornerRadius(self.composer.opts->quickCornerRadius);
@@ -167,7 +191,7 @@ namespace {
         // a titled window's resulting frame lands ~30pt short of
         // screen.frame's own height - the mismatch that made the
         // window.frame == screen.frame comparison here never true).
-        [window setFrame:screen.visibleFrame display:YES animate:YES];
+        [window setFrame:screen.visibleFrame display:YES animate:!reduceMotion];
         self.appliedFullscreenFrame = window.frame;
     }
 
@@ -188,6 +212,7 @@ bool QuickHotkeyUi::registerHotkey(StringView chord, EventHotKeyID id, EventHotK
     u32 keyCode = 0;
     if (!parseQuickHotkey(chord, modifiers, keyCode)) {
         sysE << composer.brand->identifier() << StringView(u8": ") << StringView(name) << StringView(u8": unrecognized chord '") << chord << StringView(u8"'; ") << StringView(disabledText) << StringView(u8" is disabled") << endL;
+        noteHotkeyFailure(chord, id, disabledText);
         return false;
     }
     if (modifiers == 0) {
@@ -197,6 +222,7 @@ bool QuickHotkeyUi::registerHotkey(StringView chord, EventHotKeyID id, EventHotK
         // (verified: it returns noErr the same as any other chord), so
         // this has to be rejected here instead of relied on to fail.
         sysE << composer.brand->identifier() << StringView(u8": ") << StringView(name) << StringView(u8": '") << chord << StringView(u8"' has no modifier (ctrl/shift/alt/super); ") << StringView(disabledText) << StringView(u8" is disabled") << endL;
+        noteHotkeyFailure(chord, id, disabledText);
         return false;
     }
     if (RegisterEventHotKey(keyCode, modifiers, id, GetApplicationEventTarget(), 0, &outRef) != noErr) {
@@ -206,32 +232,94 @@ bool QuickHotkeyUi::registerHotkey(StringView chord, EventHotKeyID id, EventHotK
         // has some other cause the system does not report back.
         sysE << composer.brand->identifier() << StringView(u8": ") << StringView(name) << StringView(u8": the system refused to register '") << chord << StringView(u8"'; ") << StringView(disabledText) << StringView(u8" is disabled") << endL;
         outRef = nullptr;
+        noteHotkeyFailure(chord, id, disabledText);
         return false;
     }
+    if (id.id == 1) {
+        badQuickChord.reset();
+    } else {
+        badFullscreenChord.reset();
+    }
     return true;
+}
+
+void QuickHotkeyUi::CallConfigChanged::onListen(void*) {
+    parent->rebind();
+}
+
+void QuickHotkeyUi::noteHotkeyFailure(StringView chord, EventHotKeyID id, const char* disabledText) {
+    Buffer& slot = id.id == 1 ? badQuickChord : badFullscreenChord;
+    if (StringView(slot) == chord) {
+        return;
+    }
+    slot.reset();
+    slot.append(chord.data(), chord.length());
+    Buffer chordBuf(chord);
+    NSString* const chordText = [NSString stringWithUTF8String:chordBuf.cStr()];
+    NSString* const reason = [NSString stringWithUTF8String:disabledText];
+    QuickHotkeyUi* const self = this;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSWindow* window = nil;
+        if (self->composer.window != nullptr) {
+            const plt::RenderContext context = self->composer.window->renderContext();
+            if (context.backend == plt::RenderBackend::Cocoa) {
+                window = (__bridge NSWindow*)(context.window);
+            }
+        }
+        if (window == nil) {
+            window = NSApp.keyWindow;
+        }
+        if (window == nil) {
+            return;
+        }
+        NSAlert* const alert = [[[NSAlert alloc] init] autorelease];
+        alert.messageText = @"Global hotkey not registered";
+        alert.informativeText = [NSString stringWithFormat:@"“%@” — %@ is disabled.", chordText != nil ? chordText : @"", reason];
+        [alert addButtonWithTitle:@"OK"];
+        [alert beginSheetModalForWindow:window completionHandler:nil];
+    });
+}
+
+void QuickHotkeyUi::rebind() {
+    if (hotkeyRef != nullptr) {
+        UnregisterEventHotKey(hotkeyRef);
+        hotkeyRef = nullptr;
+    }
+    if (fullscreenHotkeyRef != nullptr) {
+        UnregisterEventHotKey(fullscreenHotkeyRef);
+        fullscreenHotkeyRef = nullptr;
+    }
+    active = false;
+    if (!composer.opts->quick) {
+        if (handlerRef != nullptr) {
+            RemoveEventHandler(handlerRef);
+            handlerRef = nullptr;
+        }
+        return;
+    }
+    if (handlerRef == nullptr) {
+        const EventTypeSpec pressed = {kEventClassKeyboard, kEventHotKeyPressed};
+        if (InstallEventHandler(GetApplicationEventTarget(), quickHotkeyPressed, 1, &pressed, this, &handlerRef) != noErr) {
+            sysE << composer.brand->identifier() << StringView(u8": quickHotkey: could not install the event handler; the quick-terminal hotkey is disabled") << endL;
+            handlerRef = nullptr;
+            return;
+        }
+    }
+    active = registerHotkey(composer.opts->quickHotkey, EventHotKeyID{(OSType)(1), 1}, hotkeyRef, "quickHotkey", "the quick-terminal hotkey");
+    if (!composer.opts->quickFullscreenHotkey.empty()) {
+        registerHotkey(composer.opts->quickFullscreenHotkey, EventHotKeyID{(OSType)(1), 2}, fullscreenHotkeyRef, "quickFullscreenHotkey", "the quick-terminal fullscreen hotkey");
+    }
+    if (!active && fullscreenHotkeyRef == nullptr) {
+        RemoveEventHandler(handlerRef);
+        handlerRef = nullptr;
+    }
 }
 
 QuickHotkeyUi::QuickHotkeyUi(Composer& composer_)
     : composer(composer_)
 {
-    const EventTypeSpec pressed = {kEventClassKeyboard, kEventHotKeyPressed};
-    if (InstallEventHandler(GetApplicationEventTarget(), quickHotkeyPressed, 1, &pressed, this, &handlerRef) != noErr) {
-        sysE << composer.brand->identifier() << StringView(u8": quickHotkey: could not install the event handler; the quick-terminal hotkey is disabled") << endL;
-        handlerRef = nullptr;
-    } else {
-        active = registerHotkey(composer.opts->quickHotkey, EventHotKeyID{(OSType)(1), 1}, hotkeyRef, "quickHotkey", "the quick-terminal hotkey");
-        // Empty means disabled (Options only stores and never requires
-        // this one non-empty, unlike quickHotkey above) - no diagnostic
-        // for that case, same as quickCompanion's own "no value" shape.
-        if (!composer.opts->quickFullscreenHotkey.empty()) {
-            registerHotkey(composer.opts->quickFullscreenHotkey, EventHotKeyID{(OSType)(1), 2}, fullscreenHotkeyRef, "quickFullscreenHotkey", "the quick-terminal fullscreen hotkey");
-        }
-        if (!active && fullscreenHotkeyRef == nullptr) {
-            // Neither chord took - nothing left listening on this handler.
-            RemoveEventHandler(handlerRef);
-            handlerRef = nullptr;
-        }
-    }
+    composer.configChangedListeners.pushBack(&configChanged);
+    rebind();
 
     if (composer.opts->quickRememberFrame && composer.window != nullptr && composer.window->renderContext().backend == plt::RenderBackend::Cocoa) {
         NSWindow* const window = (__bridge NSWindow*)(composer.window->renderContext().window);
@@ -302,14 +390,17 @@ QuickHotkeyUi::QuickHotkeyUi(Composer& composer_)
                   sysE << self->composer.brand->identifier() << StringView(u8": quickRememberFrame: could not save the window frame to ") << StringView(path) << endL;
               }
             };
-            resignKeyObserver = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResignKeyNotification object:window queue:nil usingBlock:saveFrame];
+            resignKeyObserver = [[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResignKeyNotification object:window queue:nil usingBlock:saveFrame] retain];
         }
     }
 }
 
 QuickHotkeyUi::~QuickHotkeyUi() {
+    configChanged.unlink();
     if (resignKeyObserver != nil) {
         [[NSNotificationCenter defaultCenter] removeObserver:resignKeyObserver];
+        [resignKeyObserver release];
+        resignKeyObserver = nil;
     }
     if (fullscreenHotkeyRef != nullptr) {
         UnregisterEventHotKey(fullscreenHotkeyRef);

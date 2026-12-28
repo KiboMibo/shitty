@@ -113,6 +113,11 @@ void csdTabsChromeHovered(Composer& composer, bool inside);
 @interface TerminalTabBarView: NSView {
 @public
     CsdTabsUi* owner;
+    // Retained, stable accessibility children. AppKit asks for the children
+    // more than once per snapshot (AXChildren, AXChildrenInNavigationOrder);
+    // freshly allocated elements per call dealloc before a client reads their
+    // attributes, so the tabs came out unreadable. The objects must persist.
+    NSMutableArray* axKids;
 }
 @end
 
@@ -167,6 +172,7 @@ namespace {
     // deferred block never races the snapshot it reads.
     struct CsdTabsUi {
         explicit CsdTabsUi(Composer& composer);
+        ~CsdTabsUi();
 
         void project();
         void apply();
@@ -202,6 +208,10 @@ namespace {
         NSArray<NSString*>* labels = nil;
         size_t active = 0;
         bool applyPending = false;
+        bool alive = true;
+        id<NSObject> displayOptionsObserver = nil;
+        id<NSObject> windowKeyObserver = nil;
+        id<NSObject> windowResignObserver = nil;
     };
 }
 
@@ -220,17 +230,22 @@ CallConfigChanged::CallConfigChanged(CsdTabsUi* parent_)
 }
 
 void CallConfigChanged::onListen(void*) {
-    parent->applyTitlebarColor();
-    // A reload can turn autoHideChrome on or off, same as every other
-    // option this module projects; the reserve and the full-size content
-    // view follow it either way, so the grid never keeps paying for a
-    // strip nobody hides anymore.
-    parent->applyAutoHideChrome();
-    // And a reload can turn -sidebarTabs on or off, which decides
-    // whether this module's own strip is redundant (V2). The answer is
-    // read on the main queue inside apply(), by which time the sidebar's
-    // own listener has run whichever order the two were registered in.
-    parent->project();
+    CsdTabsUi* const self = parent;
+    // The reserve is Composer state, not AppKit, and headless observers
+    // read it the instant publish() returns (ui_csd_tabs_ut.cpp installs
+    // its own reserve and expects the reload to clear it). Reset it here;
+    // every AppKit mutation follows on the main queue, off the fiber stack
+    // this listener can fire on (B10). applyAutoHideChrome() re-asserts the
+    // same zero, an idempotent no-op once this has run.
+    self->composer.setChromeReserve(ChromeSide::Top, 0);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self->alive) {
+            return;
+        }
+        self->applyTitlebarColor();
+        self->applyAutoHideChrome();
+        self->project();
+    });
 }
 
 namespace {
@@ -382,6 +397,74 @@ CsdTabsUi::CsdTabsUi(Composer& composer_)
     // strip is reserved out of the very first row count rather than
     // taken away from it one frame later.
     applyAutoHideChrome();
+    NSWindow* const window = nativeWindow(composer);
+    if (window != nil) {
+        CsdTabsUi* const self = this;
+        displayOptionsObserver = [[NSWorkspace.sharedWorkspace.notificationCenter
+            addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification*) {
+                        if (self->alive) {
+                            self->applyTitlebarColor();
+                        }
+                    }] retain];
+        windowKeyObserver = [[[NSNotificationCenter defaultCenter]
+            addObserverForName:NSWindowDidBecomeKeyNotification object:window queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification*) {
+                        if (self->alive && self->bar != nil) {
+                            self->bar.needsDisplay = YES;
+                        }
+                    }] retain];
+        windowResignObserver = [[[NSNotificationCenter defaultCenter]
+            addObserverForName:NSWindowDidResignKeyNotification object:window queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification*) {
+                        if (self->alive && self->bar != nil) {
+                            self->bar.needsDisplay = YES;
+                        }
+                    }] retain];
+    }
+}
+
+CsdTabsUi::~CsdTabsUi() {
+    alive = false;
+    sessionsChanged.unlink();
+    configChanged.unlink();
+    if (displayOptionsObserver != nil) {
+        [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:displayOptionsObserver];
+        [displayOptionsObserver release];
+        displayOptionsObserver = nil;
+    }
+    if (windowKeyObserver != nil) {
+        [[NSNotificationCenter defaultCenter] removeObserver:windowKeyObserver];
+        [windowKeyObserver release];
+        windowKeyObserver = nil;
+    }
+    if (windowResignObserver != nil) {
+        [[NSNotificationCenter defaultCenter] removeObserver:windowResignObserver];
+        [windowResignObserver release];
+        windowResignObserver = nil;
+    }
+    if (bar != nil) {
+        bar->owner = nullptr;
+        [bar removeFromSuperview];
+        [bar release];
+        bar = nil;
+    }
+    if (chromeHover != nil) {
+        chromeHover->composer = nullptr;
+        [chromeHover removeFromSuperview];
+        [chromeHover release];
+        chromeHover = nil;
+    }
+    dropTitlebarGlass();
+    if (titlebarFill != nil) {
+        [titlebarFill removeFromSuperview];
+        [titlebarFill release];
+        titlebarFill = nil;
+    }
+    [labels release];
+    labels = nil;
 }
 
 void CsdTabsUi::applyAutoHideChrome() {
@@ -469,8 +552,11 @@ void CsdTabsUi::project() {
         return;
     }
     applyPending = true;
+    CsdTabsUi* const self = this;
     dispatch_async(dispatch_get_main_queue(), ^{
-      apply();
+        if (self->alive) {
+            self->apply();
+        }
     });
 }
 
@@ -642,6 +728,10 @@ void CsdTabsUi::applyTitlebarColor() {
 bool CsdTabsUi::applyTitlebarGlass(NSWindow* window) {
 #if UI_SDK_MACOS_26
     if (@available(macOS 26.0, *)) {
+        if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) {
+            dropTitlebarGlass();
+            return false;
+        }
         if (titlebarFill != nil && windowBackdropIsGlass(window)) {
             if (titlebarGlass == nil) {
                 NSGlassEffectView* sheet = nil;
@@ -830,10 +920,119 @@ static const CGFloat tabCloseZone = 24;
 
 @end
 
+@interface TerminalTabAccessibilityElement : NSAccessibilityElement {
+@public
+    TerminalTabBarView* bar;
+    NSUInteger index;
+    BOOL isNewTab;
+}
+@end
+@implementation TerminalTabAccessibilityElement
+- (NSArray*)accessibilityActionNames {
+    return isNewTab ? @[NSAccessibilityPressAction] : @[NSAccessibilityPressAction, @"AXClose"];
+}
+- (NSString*)accessibilityActionDescription:(NSString*)action {
+    return [action isEqualToString:@"AXClose"] ? @"Close Tab" : @"Press";
+}
+- (void)accessibilityPerformAction:(NSString*)action {
+    CsdTabsUi* const owner = bar->owner;
+    if (owner == nullptr) {
+        return;
+    }
+    if (isNewTab) {
+        if ([action isEqualToString:NSAccessibilityPressAction]) {
+            owner->tabOpened();
+        }
+        return;
+    }
+    if ([action isEqualToString:@"AXClose"]) {
+        owner->tabClosed((size_t)(index));
+    } else if ([action isEqualToString:NSAccessibilityPressAction]) {
+        owner->tabSelected((size_t)(index));
+    }
+}
+@end
+
 @implementation TerminalTabBarView
 
 - (BOOL)mouseDownCanMoveWindow {
     return NO;
+}
+
+// YES, not the usual NO-for-a-container: this view lives in AppKit's
+// titlebar container, and an ignored (NO) view there is skipped whole -
+// its role is never asked for and no tab group reaches assistive clients
+// (measured: with NO, accessibilityRole/Label were never queried and the
+// window's tree carried no tab group). YES makes the strip itself the
+// tab group element; accessibilityChildren below supplies its tabs.
+- (BOOL)isAccessibilityElement {
+    return YES;
+}
+
+- (NSString*)accessibilityRole {
+    return NSAccessibilityTabGroupRole;
+}
+
+- (NSString*)accessibilityLabel {
+    return @"Tabs";
+}
+
+- (NSArray*)accessibilityChildren {
+    CsdTabsUi* const ui = self->owner;
+    if (ui == nullptr) {
+        return @[];
+    }
+    NSArray<NSString*>* const labels = ui->labels;
+    const NSUInteger count = labels.count;
+    const NSRect bounds = self.bounds;
+    const CGFloat tabsWidth = bounds.size.width - tabPlusWidth;
+    if (count == 0 || tabsWidth <= 0) {
+        return @[];
+    }
+    const CGFloat cellWidth = tabsWidth / (CGFloat)(count);
+    const NSUInteger wanted = count + 1;
+    if (axKids == nil) {
+        axKids = [[NSMutableArray alloc] init];
+    }
+    while (axKids.count < wanted) {
+        TerminalTabAccessibilityElement* const el = [[TerminalTabAccessibilityElement alloc] init];
+        el->bar = self;
+        [axKids addObject:el];
+        [el release];
+    }
+    while (axKids.count > wanted) {
+        [axKids removeLastObject];
+    }
+    const auto screenRect = ^(NSRect r) {
+        return [self.window convertRectToScreen:[self convertRect:r toView:nil]];
+    };
+    for (NSUInteger at = 0; at < count; ++at) {
+        TerminalTabAccessibilityElement* const el = axKids[at];
+        const NSRect cell = NSMakeRect(bounds.origin.x + cellWidth * (CGFloat)(at), bounds.origin.y, cellWidth, bounds.size.height);
+        el->index = at;
+        el->isNewTab = NO;
+        el.accessibilityRole = NSAccessibilityRadioButtonRole;
+        el.accessibilityLabel = labels[at];
+        el.accessibilityFrame = screenRect(cell);
+        el.accessibilityValue = @(at == (NSUInteger)(ui->active));
+        el.accessibilityParent = self;
+        el.accessibilityEnabled = YES;
+    }
+    TerminalTabAccessibilityElement* const add = axKids[count];
+    const NSRect plus = NSMakeRect(bounds.origin.x + tabsWidth, bounds.origin.y, tabPlusWidth, bounds.size.height);
+    add->index = 0;
+    add->isNewTab = YES;
+    add.accessibilityRole = NSAccessibilityButtonRole;
+    add.accessibilityLabel = @"New Tab";
+    add.accessibilityFrame = screenRect(plus);
+    add.accessibilityParent = self;
+    add.accessibilityEnabled = YES;
+    return axKids;
+}
+
+- (void)dealloc {
+    [axKids release];
+    [super dealloc];
 }
 
 - (void)drawRect:(NSRect)dirty {
@@ -861,6 +1060,7 @@ static const CGFloat tabCloseZone = 24;
     NSColor* const activeGlyphs = [activeText colorWithAlphaComponent:0.75];
     // Only the transparentTitlebar branch below ever fills with this.
     NSColor* const activeAccent = transparentTitlebar ? nsColorFromTerminalColor(owner->composer.vtConfig.config->cr) : nil;
+    const BOOL key = self.window.isKeyWindow;
     // The strip is our own surface, and the system label tiers are tuned
     // for controls on the standard material: tertiary label over a dark
     // title bar measures 1.16:1 against it (issue 84), which is nothing.
@@ -930,7 +1130,7 @@ static const CGFloat tabCloseZone = 24;
                 // which is harmless here. Either way it reads the same
                 // way the terminal's own cursor does: "the active thing
                 // is here".
-                [activeAccent setFill];
+                [(key ? activeAccent : [activeAccent colorWithAlphaComponent:0.55]) setFill];
                 NSRectFill(NSMakeRect(cell.origin.x, cell.origin.y, cell.size.width, 2));
             } else {
                 // Everything but the top point: that row is where the
@@ -997,6 +1197,9 @@ static const CGFloat tabCloseZone = 24;
         return;
     }
     const CGFloat cellWidth = tabsWidth / (CGFloat)(count);
+    if (tabsWidth <= 0 || cellWidth <= 0 || count == 0) {
+        return;
+    }
     NSUInteger index = (NSUInteger)((point.x - bounds.origin.x) / cellWidth);
     if (index >= count) {
         index = count - 1;
