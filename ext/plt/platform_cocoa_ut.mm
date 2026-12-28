@@ -69,6 +69,77 @@ namespace {
     }
 }
 
+// Window/backdrop construction helpers, shared by the Window and Backdrop
+// suites (both create real windows through createCocoaPlatform).
+namespace {
+    plt::WindowOptions backdropOptions(plt::Backdrop backdrop, u16 opacity, u16 quickCornerRadius = 0) {
+        plt::WindowOptions options;
+        options.width = 200;
+        options.height = 120;
+        options.decorations = true;
+        options.quick = true;
+        options.backgroundOpacity = opacity;
+        options.backdrop = backdrop;
+        options.quickCornerRadius = quickCornerRadius;
+        return options;
+    }
+
+    NSWindow* nativeCocoaWindow(plt::Window& window) {
+        const plt::RenderContext context = window.renderContext();
+        // Check the backend tag before the bridge cast: every backend hands
+        // back a non-null .window, and the headless one points it at a render
+        // target that bridges fine and dies on the first message (window.h).
+        STD_INSIST(context.backend == plt::RenderBackend::Cocoa);
+        STD_INSIST(context.window != nullptr);
+        return (__bridge NSWindow*)(context.window);
+    }
+
+    // The backdrop is the frame-view sibling the constructor places below the
+    // content view. Identified by class, not by position, so a backdrop that
+    // landed in the wrong place is still found and the ordering assertion
+    // below is what catches the misplacement.
+    NSView* frameBackdrop(NSWindow* window) {
+        NSView* const content = window.contentView;
+        NSView* const frame = content.superview;
+        if (frame == nil) {
+            return nil;
+        }
+        const Class frosted = NSClassFromString(@"PltBackdropView");
+        const Class glass = NSClassFromString(@"PltGlassView");
+        for (NSView* const sibling in frame.subviews) {
+            if (sibling == content) {
+                continue;
+            }
+            if ((frosted != Nil && [sibling isKindOfClass:frosted]) ||
+                (glass != Nil && [sibling isKindOfClass:glass])) {
+                return sibling;
+            }
+        }
+        return nil;
+    }
+
+    bool contentIsPltView(NSWindow* window) {
+        const Class pltView = NSClassFromString(@"PltView");
+        return pltView != Nil && [window.contentView isKindOfClass:pltView];
+    }
+
+    // PltGlassView's concentricFloor is a @public ivar, not a property, and
+    // the class is declared in the .mm rather than a header. Read it through
+    // the runtime instead of redeclaring the class (a second @interface of
+    // the same name would collide at load).
+    CGFloat glassConcentricFloor(NSView* glass) {
+        const Class cls = NSClassFromString(@"PltGlassView");
+        if (cls == Nil) {
+            return -1.0;
+        }
+        Ivar const ivar = class_getInstanceVariable(cls, "concentricFloor");
+        if (ivar == nullptr) {
+            return -1.0;
+        }
+        return *(CGFloat*)((char*)(__bridge void*)glass + ivar_getOffset(ivar));
+    }
+}
+
 STD_TEST_SUITE(PlatformCocoaWindow) {
     STD_TEST(DecorationOptionSelectsTheWindowStyle) {
         const NSWindowStyleMask decorated = (NSWindowStyleMask)cocoaWindowStyleMask(true);
@@ -128,6 +199,147 @@ STD_TEST_SUITE(PlatformCocoaWindow) {
         STD_INSIST(!cocoaResizeUsesExactProposal(false, true, true));
         // Preserve the bootstrap fallback before the content view exists.
         STD_INSIST(!cocoaResizeUsesExactProposal(false, false, false));
+    }
+
+    // The full HIG bar: the Application menu is preserved exactly (the
+    // Settings… insertion in ui_settings.mm locates hide: in the first
+    // submenu), and Edit/Window/Help join it. Every Edit item carries a
+    // nil target so the responder chain decides: disabled over the
+    // terminal (the key falls through to InputBindings), live over a
+    // field editor.
+    STD_TEST(MainMenuCarriesTheStandardEditWindowAndHelpMenus) {
+        @autoreleasepool {
+            NSMenu* const menu = cocoaBuildMainMenu(@"Example");
+            STD_INSIST(menu.numberOfItems == 4);
+
+            NSMenuItem* (^byAction)(NSMenu*, SEL) = ^NSMenuItem*(NSMenu* m, SEL action) {
+                for (NSMenuItem* item in m.itemArray) {
+                    if (item.action == action) {
+                        return item;
+                    }
+                }
+                return nil;
+            };
+
+            NSMenu* const application = [menu itemAtIndex:0].submenu;
+            STD_INSIST(byAction(application, @selector(orderFrontStandardAboutPanel:)) != nil);
+            NSMenuItem* const hide = byAction(application, @selector(hide:));
+            STD_INSIST(hide != nil);
+            STD_INSIST([hide.keyEquivalent isEqualToString:@"h"]);
+            NSMenuItem* const quit = byAction(application, @selector(terminate:));
+            STD_INSIST(quit != nil);
+            STD_INSIST([quit.keyEquivalent isEqualToString:@"q"]);
+            STD_INSIST(quit.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+
+            NSMenu* const edit = [menu itemAtIndex:1].submenu;
+            STD_INSIST([edit.title isEqualToString:@"Edit"]);
+            NSMenuItem* const undo = byAction(edit, @selector(undo:));
+            STD_INSIST(undo != nil);
+            STD_INSIST([undo.keyEquivalent isEqualToString:@"z"]);
+            STD_INSIST(undo.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+            NSMenuItem* const redo = byAction(edit, @selector(redo:));
+            STD_INSIST(redo != nil);
+            STD_INSIST([redo.keyEquivalent isEqualToString:@"z"]);
+            STD_INSIST(redo.keyEquivalentModifierMask == (NSEventModifierFlagCommand | NSEventModifierFlagShift));
+            NSMenuItem* const cut = byAction(edit, @selector(cut:));
+            STD_INSIST(cut != nil);
+            STD_INSIST([cut.keyEquivalent isEqualToString:@"x"]);
+            STD_INSIST(cut.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+            NSMenuItem* const copy = byAction(edit, @selector(copy:));
+            STD_INSIST(copy != nil);
+            STD_INSIST([copy.keyEquivalent isEqualToString:@"c"]);
+            STD_INSIST(copy.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+            NSMenuItem* const paste = byAction(edit, @selector(paste:));
+            STD_INSIST(paste != nil);
+            STD_INSIST([paste.keyEquivalent isEqualToString:@"v"]);
+            STD_INSIST(paste.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+            NSMenuItem* const selectAll = byAction(edit, @selector(selectAll:));
+            STD_INSIST(selectAll != nil);
+            STD_INSIST([selectAll.keyEquivalent isEqualToString:@"a"]);
+            STD_INSIST(selectAll.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+            NSMenuItem* const editItems[] = {undo, redo, cut, copy, paste, selectAll};
+            for (NSMenuItem* const item : editItems) {
+                STD_INSIST(item.target == nil);
+            }
+            // A separator sits between Redo and Cut.
+            const NSUInteger redoIndex = [edit indexOfItem:redo];
+            STD_INSIST(redoIndex + 2 < edit.numberOfItems);
+            STD_INSIST([edit itemAtIndex:redoIndex + 1].separatorItem);
+            STD_INSIST([edit itemAtIndex:redoIndex + 2].action == @selector(cut:));
+
+            NSMenu* const window = [menu itemAtIndex:2].submenu;
+            STD_INSIST([window.title isEqualToString:@"Window"]);
+            NSMenuItem* const minimize = byAction(window, @selector(performMiniaturize:));
+            STD_INSIST(minimize != nil);
+            STD_INSIST([minimize.keyEquivalent isEqualToString:@"m"]);
+            STD_INSIST(minimize.keyEquivalentModifierMask == NSEventModifierFlagCommand);
+            STD_INSIST(byAction(window, @selector(performZoom:)) != nil);
+            NSMenuItem* const fullScreen = byAction(window, @selector(toggleFullScreen:));
+            STD_INSIST(fullScreen != nil);
+            STD_INSIST([fullScreen.keyEquivalent isEqualToString:@"f"]);
+            STD_INSIST(fullScreen.keyEquivalentModifierMask == (NSEventModifierFlagCommand | NSEventModifierFlagControl));
+            STD_INSIST(byAction(window, @selector(arrangeInFront:)) != nil);
+
+            // Empty is fine: AppKit injects the native search item.
+            STD_INSIST([[menu itemAtIndex:3].submenu.title isEqualToString:@"Help"]);
+        }
+    }
+
+    // The fall-through precondition: PltView implements none of the Edit
+    // selectors, so with the terminal first responder the items
+    // auto-disable and ⌘C/⌘V/⌘X/⌘A/⌘Z reach keyDown:/InputBindings.
+    STD_TEST(TerminalViewDoesNotImplementEditMenuActions) {
+        const Class cls = NSClassFromString(@"PltView");
+        STD_INSIST(cls != Nil);
+        const SEL actions[] = {
+            @selector(undo:), @selector(redo:), @selector(cut:),
+            @selector(copy:), @selector(paste:), @selector(selectAll:),
+        };
+        for (const SEL action : actions) {
+            STD_INSIST(![cls instancesRespondToSelector:action]);
+        }
+    }
+
+    STD_TEST(WindowDisallowsNativeTabbing) {
+        STD_INSIST(pthread_main_np() != 0);
+        auto pool = ObjPool::fromMemory();
+        Platform* const platform = createCocoaPlatform(*pool);
+        Window& window = *platform->createWindow(*pool, backdropOptions(Backdrop::None, 100));
+        STD_INSIST(nativeCocoaWindow(window).tabbingMode == NSWindowTabbingModeDisallowed);
+    }
+
+    STD_TEST(ApplicationDelegateAnswersTerminateAndReopen) {
+        STD_INSIST(pthread_main_np() != 0);
+        auto pool = ObjPool::fromMemory();
+        Platform* const platform = createCocoaPlatform(*pool);
+        // Creating the window runs ensureApplication, which installs the
+        // delegate and registers the Window/Help menus.
+        Window& window = *platform->createWindow(*pool, backdropOptions(Backdrop::None, 100));
+        (void)window;
+
+        STD_INSIST(NSApp.delegate != nil);
+        STD_INSIST([NSApp.delegate isKindOfClass:NSClassFromString(@"PltApplicationDelegate")]);
+        STD_INSIST([NSApp.delegate respondsToSelector:@selector(applicationShouldTerminate:)]);
+        STD_INSIST([NSApp.delegate respondsToSelector:@selector(applicationShouldHandleReopen:hasVisibleWindows:)]);
+        // Only terminal PltWindows exist in this process; they are skipped
+        // by design, so quit proceeds.
+        STD_INSIST([NSApp.delegate applicationShouldTerminate:NSApp] == NSTerminateNow);
+        STD_INSIST([NSApp.delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:NO] == YES);
+
+        STD_INSIST(NSApp.windowsMenu != nil);
+        STD_INSIST(NSApp.helpMenu != nil);
+        NSMenu* windowSubmenu = nil;
+        NSMenu* helpSubmenu = nil;
+        for (NSMenuItem* item in NSApp.mainMenu.itemArray) {
+            if ([item.submenu.title isEqualToString:@"Window"]) {
+                windowSubmenu = item.submenu;
+            }
+            if ([item.submenu.title isEqualToString:@"Help"]) {
+                helpSubmenu = item.submenu;
+            }
+        }
+        STD_INSIST(NSApp.windowsMenu == windowSubmenu);
+        STD_INSIST(NSApp.helpMenu == helpSubmenu);
     }
 }
 
@@ -302,74 +514,6 @@ STD_TEST_SUITE(PlatformCocoaKey) {
 // and build.py invokes plt_unit_tests with no --threads. Each test asserts
 // that premise rather than trusting it, so a threaded run fails loudly here
 // instead of crashing inside AppKit.
-namespace {
-    plt::WindowOptions backdropOptions(plt::Backdrop backdrop, u16 opacity, u16 quickCornerRadius = 0) {
-        plt::WindowOptions options;
-        options.width = 200;
-        options.height = 120;
-        options.decorations = true;
-        options.quick = true;
-        options.backgroundOpacity = opacity;
-        options.backdrop = backdrop;
-        options.quickCornerRadius = quickCornerRadius;
-        return options;
-    }
-
-    NSWindow* nativeCocoaWindow(plt::Window& window) {
-        const plt::RenderContext context = window.renderContext();
-        // Check the backend tag before the bridge cast: every backend hands
-        // back a non-null .window, and the headless one points it at a render
-        // target that bridges fine and dies on the first message (window.h).
-        STD_INSIST(context.backend == plt::RenderBackend::Cocoa);
-        STD_INSIST(context.window != nullptr);
-        return (__bridge NSWindow*)(context.window);
-    }
-
-    // The backdrop is the frame-view sibling the constructor places below the
-    // content view. Identified by class, not by position, so a backdrop that
-    // landed in the wrong place is still found and the ordering assertion
-    // below is what catches the misplacement.
-    NSView* frameBackdrop(NSWindow* window) {
-        NSView* const content = window.contentView;
-        NSView* const frame = content.superview;
-        if (frame == nil) {
-            return nil;
-        }
-        const Class frosted = NSClassFromString(@"PltBackdropView");
-        const Class glass = NSClassFromString(@"PltGlassView");
-        for (NSView* const sibling in frame.subviews) {
-            if (sibling == content) {
-                continue;
-            }
-            if ((frosted != Nil && [sibling isKindOfClass:frosted]) ||
-                (glass != Nil && [sibling isKindOfClass:glass])) {
-                return sibling;
-            }
-        }
-        return nil;
-    }
-
-    bool contentIsPltView(NSWindow* window) {
-        const Class pltView = NSClassFromString(@"PltView");
-        return pltView != Nil && [window.contentView isKindOfClass:pltView];
-    }
-
-    // PltGlassView's concentricFloor is a @public ivar, not a property, and
-    // the class is declared in the .mm rather than a header. Read it through
-    // the runtime instead of redeclaring the class (a second @interface of
-    // the same name would collide at load).
-    CGFloat glassConcentricFloor(NSView* glass) {
-        const Class cls = NSClassFromString(@"PltGlassView");
-        if (cls == Nil) {
-            return -1.0;
-        }
-        Ivar const ivar = class_getInstanceVariable(cls, "concentricFloor");
-        if (ivar == nullptr) {
-            return -1.0;
-        }
-        return *(CGFloat*)((char*)(__bridge void*)glass + ivar_getOffset(ivar));
-    }
-}
 
 STD_TEST_SUITE(PlatformCocoaBackdrop) {
     // -backgroundBlur off: no backdrop anywhere in the frame hierarchy, and
@@ -607,5 +751,39 @@ STD_TEST_SUITE(PlatformCocoaBackdrop) {
                 STD_INSIST(backdrop.superview == ns.contentView.superview);
             }
         }
+    }
+
+    // Reduce Transparency ON == the window behaves as backgroundOpacity
+    // 100: backdrop hidden, Metal layer opaque (render_metal.mm's
+    // backgroundOpacity() reads layer.opaque back every frame). Every
+    // assertion is relative to the live flag, so the test holds on any
+    // machine setting; it fails if the constructor stops applying the
+    // flag or the state logic regresses.
+    STD_TEST(BackdropAndLayerOpacityFollowReduceTransparency) {
+        STD_INSIST(pthread_main_np() != 0);
+        auto pool = ObjPool::fromMemory();
+        Platform* const platform = createCocoaPlatform(*pool);
+        const BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+
+        const Backdrop modes[] = {Backdrop::Blur, Backdrop::Glass};
+        for (const Backdrop mode : modes) {
+            Window& window = *platform->createWindow(*pool, backdropOptions(mode, 70));
+            NSWindow* const ns = nativeCocoaWindow(window);
+            NSView* const backdrop = frameBackdrop(ns);
+            STD_INSIST(backdrop != nil);
+            STD_INSIST(backdrop.hidden == reduce);
+            STD_INSIST(ns.contentView.layer.opaque == reduce);
+            STD_INSIST(contentIsPltView(ns));
+        }
+
+        Window& opaque = *platform->createWindow(*pool, backdropOptions(Backdrop::Glass, 100));
+        NSWindow* const opaqueNs = nativeCocoaWindow(opaque);
+        STD_INSIST(frameBackdrop(opaqueNs) == nil);
+        STD_INSIST(opaqueNs.contentView.layer.opaque == YES);
+
+        Window& none = *platform->createWindow(*pool, backdropOptions(Backdrop::None, 70));
+        NSWindow* const noneNs = nativeCocoaWindow(none);
+        STD_INSIST(frameBackdrop(noneNs) == nil);
+        STD_INSIST(noneNs.contentView.layer.opaque == reduce);
     }
 }

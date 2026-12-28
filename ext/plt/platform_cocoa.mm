@@ -108,6 +108,7 @@ void cocoaResizeImpl(void* owner);
 void cocoaFrameImpl(void* owner);
 void cocoaDisplayLayerImpl(void* owner);
 void cocoaInvalidateImpl(void* owner);
+void cocoaAccessibilityDisplayImpl(void* owner);
 void cocoaScreenChangedImpl(void* owner);
 NSRect cocoaTextInputRectImpl(void* owner);
 NSSize cocoaWillResizeImpl(void* owner, NSSize frameSize);
@@ -129,10 +130,14 @@ void cocoaTimerReady(CFRunLoopTimerRef timer, void* owner);
 void cocoaWakeReady(CFMachPortRef port, void* message, CFIndex size, void* owner);
 
 @interface PltWindow: NSWindow
+@property(nonatomic, assign) BOOL quick;
 @end
 
 @interface PltWindowDelegate: NSObject <NSWindowDelegate>
 @property(nonatomic, assign) void* owner;
+@end
+
+@interface PltApplicationDelegate : NSObject <NSApplicationDelegate>
 @end
 
 @interface PltView: NSView <NSTextInputClient, NSDraggingDestination> {
@@ -238,6 +243,49 @@ API_AVAILABLE(macos(26.0))
 - (void)windowDidResignKey:(NSNotification*)notification {
     (void)notification;
     cocoaFocusImpl(self.owner, false);
+}
+
+- (void)accessibilityDisplayChanged:(NSNotification*)notification {
+    (void)notification;
+    cocoaAccessibilityDisplayImpl(self.owner);
+}
+
+@end
+
+@implementation PltApplicationDelegate
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender {
+    (void)sender;
+    for (NSWindow* win in [NSApp windows]) {
+        // Terminal windows (quick included) close through the app's own
+        // events->close() path; PltWindowDelegate.windowShouldClose:
+        // always returns NO by design and must not veto quit.
+        if ([win isKindOfClass:[PltWindow class]] || !win.visible) {
+            continue;
+        }
+        if ([win.delegate respondsToSelector:@selector(windowShouldClose:)]) {
+            if (![win.delegate windowShouldClose:win] && win.visible) {
+                return NSTerminateCancel;
+            }
+        }
+    }
+    return NSTerminateNow;
+}
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication*)sender hasVisibleWindows:(BOOL)flag {
+    (void)sender;
+    if (!flag) {
+        for (NSWindow* win in [NSApp windows]) {
+            if ([win isKindOfClass:[PltWindow class]] && !((PltWindow*)win).quick) {
+                if (win.miniaturized) {
+                    [win deminiaturize:nil];
+                }
+                [win makeKeyAndOrderFront:nil];
+                break;
+            }
+        }
+    }
+    return YES;
 }
 
 @end
@@ -703,6 +751,7 @@ namespace {
         // its definition. Two unrelated options need it and neither may
         // take it twice.
         void establishFrameTransparency();
+        void applyAccessibilityDisplay();
 
         PlatformImpl& platform;
         InputSink* input = nullptr;
@@ -726,6 +775,13 @@ namespace {
         // availability annotation, and cast back inside the one
         // @available scope that touches it.
         NSView* glassBackdrop = nil;
+        // The frame-view backdrop (frosted or glass), held so Reduce
+        // Transparency can hide/show it live; glassBackdrop stays the
+        // corner-radius handle.
+        NSView* backdropView = nil;
+        // Mirrors the creation-time backgroundOpacity < 100 decision that
+        // set view.layer.opaque = NO; the state Restore Transparency returns to.
+        bool translucentBackground = false;
         PltWindowDelegate* delegate = nil;
         CVDisplayLinkRef displayLink = nullptr;
         PltDisplayLinkTarget* displayLinkTarget = nil;
@@ -799,6 +855,10 @@ namespace {
         Scheduler* scheduler_ = nullptr;
         bool applicationReady_ = false;
         bool stopRequested_ = false;
+        // NSApplication.delegate is weak; this strong member keeps the
+        // delegate alive for the process lifetime (ARC, like WindowImpl's
+        // ObjC fields).
+        PltApplicationDelegate* applicationDelegate = nil;
     };
 
     NSString* stringFromView(StringView value) {
@@ -1026,6 +1086,8 @@ NSMenu* plt::cocoaBuildMainMenu(NSString* appName) {
                            action:@selector(orderFrontStandardAboutPanel:)
                     keyEquivalent:@""];
     [application addItem:[NSMenuItem separatorItem]];
+    // Settings… is inserted here (before Hide) by createSettingsUi in
+    // lib/shitty/ui_settings.mm, which locates the hide: item's index.
     [application addItemWithTitle:[@"Hide " stringByAppendingString:appName]
                            action:@selector(hide:)
                     keyEquivalent:@"h"];
@@ -1039,6 +1101,49 @@ NSMenu* plt::cocoaBuildMainMenu(NSString* appName) {
                            action:@selector(terminate:)
                     keyEquivalent:@"q"];
     applicationItem.submenu = application;
+
+    // Edit: nil targets ride the responder chain. With PltView first
+    // responder nothing in the chain implements these selectors, the
+    // items disable, and the key equivalent falls through to keyDown:
+    // (terminal InputBindings). A field editor implements them, so text
+    // fields get standard editing shortcuts.
+    NSMenuItem* const editItem = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    [bar addItem:editItem];
+    NSMenu* const edit = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    NSMenuItem* const redo = [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"z"];
+    redo.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    [edit addItem:[NSMenuItem separatorItem]];
+    [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    editItem.submenu = edit;
+
+    NSMenuItem* const windowItem = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    [bar addItem:windowItem];
+    NSMenu* const window = [[NSMenu alloc] initWithTitle:@"Window"];
+    [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [window addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
+    [window addItem:[NSMenuItem separatorItem]];
+    NSMenuItem* const fullScreen = [window addItemWithTitle:@"Toggle Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
+    fullScreen.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagControl;
+    [window addItem:[NSMenuItem separatorItem]];
+    [window addItemWithTitle:@"Bring All to Front" action:@selector(arrangeInFront:) keyEquivalent:@""];
+    windowItem.submenu = window;
+
+    NSMenuItem* const helpItem = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    [bar addItem:helpItem];
+    NSMenu* const help = [[NSMenu alloc] initWithTitle:@"Help"];
+    helpItem.submenu = help;
+
+    // Messaging nil is a no-op: before +sharedApplication (pure-builder
+    // unit tests) these do nothing; ensureApplication calls this after
+    // NSApp exists, which is where the registration takes effect.
+    // windowsMenu lets AppKit manage the window list; an empty helpMenu
+    // gets the native search field (Cmd-?).
+    [NSApp setWindowsMenu:window];
+    [NSApp setHelpMenu:help];
     return bar;
 }
 
@@ -1086,6 +1191,8 @@ void PlatformImpl::ensureApplication(StringView appName, bool quick) {
         name = [[NSProcessInfo processInfo] processName];
     }
     [NSApp setMainMenu:cocoaBuildMainMenu(name)];
+    applicationDelegate = [PltApplicationDelegate new];
+    NSApp.delegate = applicationDelegate;
     [NSApp finishLaunching];
     applicationReady_ = true;
 }
@@ -1352,9 +1459,17 @@ WindowImpl::WindowImpl(PlatformImpl& platform_, const WindowOptions& options)
     }
     const NSRect frame = NSMakeRect(0, 0, max(1u, options.width), max(1u, options.height));
     window = [[PltWindow alloc] initWithContentRect:frame styleMask:(NSWindowStyleMask)cocoaWindowStyleMask(options.decorations) backing:NSBackingStoreBuffered defer:NO];
+    // The app draws its own tabs/sidebar; macOS "Prefer tabs: Always"
+    // must not inject a native tab bar over them (same unguarded 10.12+
+    // call as ui_settings.mm).
+    window.tabbingMode = NSWindowTabbingModeDisallowed;
+    // The field is typed NSWindow*; the instance is always the PltWindow
+    // allocated just above (same cast the reopen handler uses).
+    ((PltWindow*)window).quick = options.quick;
     delegate = [PltWindowDelegate new];
     delegate.owner = this;
     window.delegate = delegate;
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:delegate selector:@selector(accessibilityDisplayChanged:) name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
     view = [[PltView alloc] initWithFrame:frame];
     view.owner = this;
     view.wantsLayer = YES;
@@ -1444,6 +1559,7 @@ WindowImpl::WindowImpl(PlatformImpl& platform_, const WindowOptions& options)
                 backdrop = frosted;
             }
             backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            backdropView = backdrop;
             // The superview owns it from here. This file is compiled
             // under ARC (unlike lib/shitty's Objective-C++, which is
             // not), so the local reference needs no release of its own.
@@ -1464,8 +1580,13 @@ WindowImpl::WindowImpl(PlatformImpl& platform_, const WindowOptions& options)
         // back off the live layer for exactly that reason, instead of
         // trusting an option that a reload can have moved since.
         view.layer.opaque = NO;
+        translucentBackground = true;
         establishFrameTransparency();
     }
+    // A window created while Reduce Transparency is already on starts
+    // opaque/backdrop-hidden; no requestFrame() here - the constructor
+    // never requested frames before, startup pacing unchanged.
+    applyAccessibilityDisplay();
     if (options.transparentTitlebar && options.decorations) {
         // A borderless window (no-decorations) has no title bar to make
         // transparent; setting the property there would be a no-op, but
@@ -1568,6 +1689,10 @@ WindowImpl::~WindowImpl() {
     if (displayLinkContext != nullptr) {
         CFBridgingRelease(displayLinkContext);
     }
+    // Before delegate.owner = nullptr below: no delivery to a dead owner.
+    // The delegate has exactly this one observation (same pattern as
+    // ui_settings.mm).
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:delegate];
     window.delegate = nil;
     view.owner = nullptr;
     delegate.owner = nullptr;
@@ -1989,6 +2114,18 @@ void WindowImpl::establishFrameTransparency() {
     }
     window.opaque = NO;
     window.backgroundColor = [NSColor clearColor];
+}
+
+// Reduce Transparency ON == the window behaves as backgroundOpacity 100:
+// backdrop hidden, Metal layer opaque. OFF restores the creation-time
+// state. render_metal.mm reads layer.opaque back every frame
+// (backgroundOpacity()), so the Metal background clamps live, next frame.
+void WindowImpl::applyAccessibilityDisplay() {
+    const BOOL reduce = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    if (backdropView != nil) {
+        backdropView.hidden = reduce;
+    }
+    view.layer.opaque = reduce || !translucentBackground;
 }
 
 void WindowImpl::requestResize(u32 width, u32 height) {
@@ -2688,6 +2825,12 @@ void cocoaDisplayLayerImpl(void* owner) {
 
 void cocoaInvalidateImpl(void* owner) {
     ((WindowImpl*)(owner))->requestFrame();
+}
+
+void cocoaAccessibilityDisplayImpl(void* owner) {
+    WindowImpl* const window = (WindowImpl*)(owner);
+    window->applyAccessibilityDisplay();
+    window->requestFrame();
 }
 
 void cocoaScreenChangedImpl(void* owner) {
