@@ -24,12 +24,14 @@
 
 #include <std/alg/minmax.h>
 #include <std/ios/fs_utils.h>
+#include <std/ios/sys.h>
 #include <std/lib/buffer.h>
 #include <std/mem/obj_pool.h>
 #include <std/str/builder.h>
 #include <std/str/view.h>
 #include <std/sys/throw.h>
 
+#include <math.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -70,6 +72,19 @@ namespace {
     struct SidebarTabsUi;
 }
 
+@class SidebarMenuTarget;
+
+// Refcounted liveness token (B9): deferred blocks capture it instead of
+// raw `this` and bail once the owner is gone. Blocks auto-retain captured
+// ObjC pointers under MRC, so the token outlives pool teardown safely.
+@interface SidebarAlive : NSObject {
+@public
+    BOOL alive;
+}
+@end
+@implementation SidebarAlive
+@end
+
 // A name being typed in place in its row (SidebarTabsUi::beginRename and
 // beginRenameTab): an ordinary text field, laid over the row's name while
 // it is being typed and taken away after. The terminal takes its keys as
@@ -106,6 +121,10 @@ namespace {
     BOOL dragging;
     BOOL dropOnLabel;
     NSUInteger dropIndex;
+    // How far the list is scrolled down, in points; 0 at rest. And the
+    // scrollbar thumb's opacity, faded to 0 when idle.
+    CGFloat scrollOffset;
+    CGFloat barAlpha;
     // The pop-over a shut folder shows while the pointer is on its label,
     // the folder it is for, and the rows it lists - its buttons' tags index
     // them.
@@ -114,6 +133,10 @@ namespace {
     stl::Vector<TabRow>* popoverRows;
 }
 - (long long)rowAtPoint:(NSPoint)point;
+- (NSRect)listBounds;
+- (void)showScrollbar;
+- (void)fadeScrollbar;
+- (void)scrollRowIntoView:(size_t)at;
 - (void)newTabFromMenu:(id)sender;
 - (void)newFolderFromMenu:(id)sender;
 - (void)showPopoverForRow:(size_t)row;
@@ -128,9 +151,11 @@ namespace {
 - (void)menuRenameTab:(NSMenuItem*)item;
 - (void)menuIcon:(NSMenuItem*)item;
 - (void)menuDeleteFolder:(NSMenuItem*)item;
+- (long long)rowForTarget:(SidebarMenuTarget*)target;
 - (void)popoverPick:(NSInteger)index;
 - (void)peekCheck;
 - (BOOL)popoverShown;
+- (BOOL)pressActive;
 @end
 
 // The layered window's panel title bar: the sidebar's toggle at its
@@ -227,6 +252,7 @@ namespace {
     // the deferred block never races the snapshot it reads.
     struct SidebarTabsUi {
         explicit SidebarTabsUi(Composer& composer);
+        ~SidebarTabsUi();
 
         void project();
         void apply();
@@ -325,6 +351,9 @@ namespace {
         CallConfigChanged configChanged_{this};
         CallResized resized{this};
         TerminalSidebarView* view = nil;
+        // Liveness token for deferred blocks (B9): NO once the destructor
+        // has run; a block that captured it bails instead of touching this.
+        SidebarAlive* alive = nil;
         // The layered window's three pieces, all nil while it is off. The
         // surface is the lower layer - a sheet of -sidebarColor over the
         // window's backdrop, with the panel cut out of it - and the glass
@@ -361,6 +390,9 @@ namespace {
         // row index, not a tab index - with split groups a tab is as many
         // rows as it has panes.
         size_t active = 0;
+        // The last active row auto-scrolled to: a title change re-projects
+        // without moving the selection and must not fight manual scroll.
+        size_t prevActive = 0;
         // Which tab and pane every row stands for, in step with labels.
         stl::Vector<TabRow> rows;
         // Every row's height, in step with rows: a folder's label is short.
@@ -427,7 +459,11 @@ void CallResized::onListen(void*) {
     }
     parent->layersPending = true;
     SidebarTabsUi* const owner = parent;
+    SidebarAlive* const guard = parent->alive;
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!guard->alive) {
+            return;
+        }
         owner->applyLayers();
     });
 }
@@ -523,6 +559,22 @@ namespace {
         @"hammer", @"wrench.and.screwdriver", @"gearshape", @"doc.text", @"star",
         @"bolt", @"flame", @"cube", @"briefcase", @"house",
     };
+    // What the icon menu calls each symbol: a raw SF Symbol id reads as
+    // code, not as a choice. The stored value stays the id itself.
+    NSString* sidebarFolderIconTitle(NSString* symbol) {
+        static NSDictionary* names = nil;
+        if (names == nil) {
+            names = [@{
+                @"folder": @"Folder", @"terminal": @"Terminal", @"server.rack": @"Server",
+                @"globe": @"Globe", @"network": @"Network", @"cloud": @"Cloud", @"hammer": @"Build",
+                @"wrench.and.screwdriver": @"Tools", @"gearshape": @"Settings", @"doc.text": @"Document",
+                @"star": @"Star", @"bolt": @"Bolt", @"flame": @"Flame", @"cube": @"Cube",
+                @"briefcase": @"Work", @"house": @"Home",
+            } retain];
+        }
+        NSString* const title = names[symbol];
+        return title != nil ? title : symbol;
+    }
     // The gap above the first row, so the list does not start flush
     // against the window's top edge.
     static const CGFloat sidebarListTop = SidebarMetrics::listTop;
@@ -738,6 +790,70 @@ bool sidebarTabsFontCovers(StringView fontName, unsigned codepoint) {
     return sidebarFontCovering(fontName, (unichar)(codepoint), 13) != nil;
 }
 
+// The scrollable list's pure half: how far it can scroll, where an offset
+// lands, and which status palette keeps its contrast on a light panel.
+// Plain functions of the row arithmetic (sidebar_rows.h) and Color, so a
+// headless test pins the contract without a window. Declared again in
+// ui_sidebar_tabs_ut.cpp under __APPLE__, the module's own business -
+// never in a portable header (darwin_call_guard).
+
+// Total scrollable list height: the air above the first row, every row,
+// and the "+" row. Excludes the fixed top inset (the title-bar reserve
+// never scrolls).
+double sidebarScrollContentHeight(const double* heights, size_t count) {
+    return sidebarTabsListTop() + sidebarTabsRowOffset(heights, count, count) + sidebarTabsRowHeight();
+}
+
+// Largest offset: content beyond the viewport, never negative.
+double sidebarScrollMax(double contentHeight, double viewportHeight) {
+    const double over = contentHeight - viewportHeight;
+    return over > 0 ? over : 0;
+}
+
+// Clamp an offset into [0, maxScroll].
+double sidebarScrollClamp(double offset, double maxScroll) {
+    return offset < 0 ? 0 : offset > maxScroll ? maxScroll : offset;
+}
+
+// The clamped offset that brings row `at` (count == the "+" row) fully
+// into the visible list area with the least movement. panelHeight is the
+// whole view height; topInset the fixed reserve. Visible list area in
+// content coords is [topInset+offset, panelHeight+offset].
+double sidebarScrollRowOffset(double current, double panelHeight, double topInset,
+                              const double* heights, size_t count, size_t at) {
+    const double rowH = (at < count && heights != nullptr) ? heights[at] : sidebarTabsRowHeight();
+    const double top = topInset + sidebarTabsListTop() + sidebarTabsRowOffset(heights, count, at);
+    const double bottom = top + rowH;
+    const double maxScroll = sidebarScrollMax(sidebarScrollContentHeight(heights, count), panelHeight - topInset);
+    double offset = current;
+    if (top < topInset + offset) {
+        offset = top - topInset;
+    } else if (bottom > panelHeight + offset) {
+        offset = bottom - panelHeight;
+    }
+    return sidebarScrollClamp(offset, maxScroll);
+}
+
+// WCAG relative luminance of an sRGB Color, 0..1.
+double sidebarLuminance(Color c) {
+    const auto lin = [](double v) {
+        return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * lin(c.red / 255.0) + 0.7152 * lin(c.green / 255.0) + 0.0722 * lin(c.blue / 255.0);
+}
+
+// WCAG contrast ratio between two colors, >= 1.
+double sidebarContrast(Color a, Color b) {
+    const double la = sidebarLuminance(a), lb = sidebarLuminance(b);
+    const double hi = la > lb ? la : lb, lo = la > lb ? lb : la;
+    return (hi + 0.05) / (lo + 0.05);
+}
+
+// Light backgrounds need the darker status palette to keep >= 3:1.
+bool sidebarUseDarkStatus(Color background) {
+    return sidebarLuminance(background) > 0.45;
+}
+
 
 NSRect SidebarTabsUi::rowRect(NSRect bounds, size_t at) const {
     const double* const all = heights.length() != 0 ? heights.data() : nullptr;
@@ -771,12 +887,58 @@ SidebarTabsUi::SidebarTabsUi(Composer& composer_)
     composer.toggleSidebarListeners.pushBack(&toggleSidebar);
     composer.configChangedListeners.pushBack(&configChanged_);
     composer.resizedListeners.pushBack(&resized);
+    alive = [[SidebarAlive alloc] init];
+    alive->alive = YES;
     // The reserve has to be in place before showWindow() sizes the grid
     // (application.cpp constructs this right after createWindow), or the
     // first frame would be laid out for a window with no panel in it and
     // resize a moment later.
     applyReserve();
     project();
+}
+
+SidebarTabsUi::~SidebarTabsUi() {
+    // The pool tears objects down LIFO: this one was made after the
+    // composer, so the composer (and its window) is still valid here.
+    alive->alive = NO;                       // 1. every deferred block now bails
+    sessionsChanged.remove();                // 2. unlink the four listeners
+    toggleSidebar.remove();
+    configChanged_.remove();
+    resized.remove();
+    if (view != nil) {
+        [NSObject cancelPreviousPerformRequestsWithTarget:view];   // 3. pending peekCheck
+        [view closePopover];
+        view->owner = nullptr;
+    }
+    if (editField != nil) {                  // 4. the rename field, without committing
+        editField.delegate = nil;
+        [editField removeFromSuperview];
+        [editField release];
+        editField = nil;
+    }
+    [editPrevious release];
+    editPrevious = nil;
+    editing = false;
+    dropPill();                              // 5. glass pill
+    if (header != nil) {
+        header->owner = nullptr;
+    }
+    dropLayers();                            // 6. header/surface/panelGlass/clip
+    if (edgeZone != nil) {
+        edgeZone->owner = nullptr;
+        [edgeZone removeFromSuperview];
+        [edgeZone release];
+        edgeZone = nil;
+    }
+    if (view != nil) {
+        [view removeFromSuperview];
+        [view release];
+        view = nil;
+    }
+    [labels release];  labels = nil;         // 7. retained snapshots
+    [folders release]; folders = nil;
+    [branches release]; branches = nil;
+    [alive release];                         // 8. token (blocks hold their own retain)
 }
 
 u16 SidebarTabsUi::widthPoints() const {
@@ -920,8 +1082,13 @@ void SidebarTabsUi::project() {
         return;
     }
     applyPending = true;
+    SidebarAlive* const guard = alive;
+    SidebarTabsUi* const self = this;
     dispatch_async(dispatch_get_main_queue(), ^{
-        apply();
+        if (!guard->alive) {
+            return;
+        }
+        self->apply();
     });
 }
 
@@ -1052,7 +1219,12 @@ void SidebarTabsUi::apply() {
         view.frame = frame;
     }
     applyPill();
+    if (active != prevActive) {
+        [view scrollRowIntoView:active];
+        prevActive = active;
+    }
     view.needsDisplay = YES;
+    NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
 }
 
 // The active row's floating pill of glass, when the window has glass under it.
@@ -1116,6 +1288,11 @@ void SidebarTabsUi::apply() {
 // edges of 0.0 to 1.7. T4 measured the same for a full-height sheet. Merged
 // glass is the backdrop, and the backdrop already covers the window.
 void SidebarTabsUi::applyPill() {
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency) {
+        // The flat fill in drawRect: takes over; no floating glass.
+        dropPill();
+        return;
+    }
 #if UI_SDK_MACOS_26
     if (@available(macOS 26.0, *)) {
         NSView* const content = view == nil ? nil : view.superview;
@@ -1125,8 +1302,9 @@ void SidebarTabsUi::applyPill() {
         // Not on the layered surface, whose selection is drawn flat
         // (drawRect:): glass on glass is what the user asked to lose there.
         if (content != nil && surface == nil && windowBackdropIsGlass(content.window) && active < (size_t)(labels.count)) {
-            const NSRect where = sidebarPillFor(view.bounds, rowRect(view.bounds, active));
-            if (!NSIsEmptyRect(where)) {
+            const NSRect list = [view listBounds];
+            const NSRect where = sidebarPillFor(list, rowRect(list, active));
+            if (!NSIsEmptyRect(where) && NSMaxY(where) > NSMinY(view.bounds) && NSMinY(where) < NSMaxY(view.bounds)) {
                 // The panel is flipped and the content view is not, so the
                 // rect has to be carried across rather than copied.
                 const NSRect frame = [content convertRect:where fromView:view];
@@ -1337,7 +1515,8 @@ void SidebarTabsUi::applyLayers() {
     surface.frame = frameView.bounds;
     NSColor* const foreground = nsColorFromTerminalColor(composer.vtConfig.config->fg);
     NSColor* const base = surfaceColor();
-    surface.layer.backgroundColor = [base colorWithAlphaComponent:(CGFloat)(composer.opts->sidebarOpacity) / 100.0].CGColor;
+    const BOOL reduceTransparency = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency;
+    surface.layer.backgroundColor = [base colorWithAlphaComponent:reduceTransparency ? 1.0 : (CGFloat)(composer.opts->sidebarOpacity) / 100.0].CGColor;
     // The frame view's coordinates, which is where the surface lives; the
     // content view sits below the title bar unless the window runs its
     // content up behind it.
@@ -1387,7 +1566,12 @@ void SidebarTabsUi::applyLayers() {
     // and a tint under that would be the colour twice.
 #if UI_SDK_MACOS_26
     if (@available(macOS 26.0, *)) {
-        if (panelGlass == nil && windowBackdropIsGlass(window)) {
+        if (reduceTransparency && panelGlass != nil) {
+            [panelGlass removeFromSuperview];
+            [panelGlass release];
+            panelGlass = nil;
+        }
+        if (!reduceTransparency && panelGlass == nil && windowBackdropIsGlass(window)) {
             NSGlassEffectView* const glass = [[NSGlassEffectView alloc] initWithFrame:panelInFrame];
             glass.style = NSGlassEffectViewStyleRegular;
             // Honour the frame set below rather than constraints nobody
@@ -1519,7 +1703,7 @@ void SidebarTabsUi::peekCheck() {
     const NSPoint point = frameView != nil ? [frameView convertPoint:inWindow fromView:nil] : inWindow;
     const bool onList = NSPointInRect(point, NSInsetRect(view.frame, -sidebarPeekSlack, -sidebarPeekSlack));
     const bool onEdge = point.x < sidebarPeekZone;
-    if (onList || onEdge || [view popoverShown] || window.attachedSheet != nil) {
+    if (onList || onEdge || [view popoverShown] || window.attachedSheet != nil || [view pressActive]) {
         [view performSelector:@selector(peekCheck) withObject:nil afterDelay:sidebarPeekDelay];
         return;
     }
@@ -1540,8 +1724,13 @@ void SidebarTabsUi::endPeekSoon() {
     if (!peeking) {
         return;
     }
+    SidebarAlive* const guard = alive;
+    SidebarTabsUi* const self = this;
     dispatch_async(dispatch_get_main_queue(), ^{
-        endPeek();
+        if (!guard->alive) {
+            return;
+        }
+        self->endPeek();
     });
 }
 
@@ -1608,10 +1797,18 @@ void SidebarTabsUi::rowSelected(size_t row) {
     if (rows[row].closed) {
         const Bookmark* const bookmark = composer.bookmarks != nullptr ? composer.bookmarks->find(rows[row].bookmark) : nullptr;
         if (bookmark != nullptr) {
-            sessions->openBookmark(*bookmark);
+            try {
+                sessions->openBookmark(*bookmark);
+            } catch (Exception& error) {
+                sysE << StringView(u8"Warning: cannot open bookmark: ") << error.description() << endL;
+            } catch (...) {
+                sysE << StringView(u8"Warning: cannot open bookmark\n") << endL;
+            }
             composer.window->requestFrame();
         }
-        endPeekSoon();
+        if (view != nil) {
+            [view scrollRowIntoView:row];
+        }
         return;
     }
     // The row's pane, and with it its tab: a click on the second pane of
@@ -1620,10 +1817,18 @@ void SidebarTabsUi::rowSelected(size_t row) {
     // A kept pane whose child has exited: the click that brings it forward
     // is also the one that runs it again, as its status line says.
     if (rows[row].exited) {
-        sessions->reconnect(rows[row].pane);
+        try {
+            sessions->reconnect(rows[row].pane);
+        } catch (Exception& error) {
+            sysE << StringView(u8"Warning: cannot reconnect pane: ") << error.description() << endL;
+        } catch (...) {
+            sysE << StringView(u8"Warning: cannot reconnect pane\n") << endL;
+        }
     }
     composer.window->requestFrame();
-    endPeekSoon();
+    if (view != nil) {
+        [view scrollRowIntoView:row];
+    }
 }
 
 BookmarkState SidebarTabsUi::rowState(size_t row) const {
@@ -1695,8 +1900,8 @@ void SidebarTabsUi::rowClosed(size_t row) {
 void SidebarTabsUi::folderIconChosen(StringView folder, StringView icon) {
     // A look is saved: the folder gets a [[folder]] table in the file, and
     // with it a place in the list even while nothing is in it.
-    if (composer.bookmarks != nullptr) {
-        setFolderIcon(*composer.bookmarks, *composer.pool, composer.brand->identifier(), folder, icon);
+    if (composer.bookmarks != nullptr && !setFolderIcon(*composer.bookmarks, *composer.pool, composer.brand->identifier(), folder, icon)) {
+        sidebarWarnNotSaved(composer, StringView(u8"folder icon"));
     }
     project();
 }
@@ -1762,6 +1967,12 @@ void SidebarTabsUi::beginEdit(NSString* text, NSFont* font) {
     field.delegate = view;
     editField = field;
     placeEdit();
+    if (view != nil) {
+        const long long at = editedRow();
+        if (at >= 0) {
+            [view scrollRowIntoView:(size_t)(at)];
+        }
+    }
     [view addSubview:field];
     editPrevious = [window.firstResponder retain];
     [window makeFirstResponder:field];
@@ -1813,7 +2024,7 @@ void SidebarTabsUi::placeEdit() {
         endEdit(false);
         return;
     }
-    editField.frame = editRect(view.bounds, (size_t)(at));
+    editField.frame = editRect([view listBounds], (size_t)(at));
 }
 
 void SidebarTabsUi::endEdit(bool commit) {
@@ -1892,18 +2103,35 @@ void SidebarTabsUi::beginDeleteFolder(StringView folder) {
     } else {
         held = counted(bookmarks, @"bookmark", @"bookmarks");
     }
+    // The file's real name, not a hardcoded one: the shelf may live
+    // wherever the user pointed it.
+    NSString* const file = composer.bookmarks != nullptr && !composer.bookmarks->path.empty()
+        ? sidebarText(sidebarTabsShortTitle(composer.bookmarks->path))
+        : @"the bookmarks file";
     NSAlert* const alert = [[[NSAlert alloc] init] autorelease];
     alert.messageText = [NSString stringWithFormat:@"Delete folder “%@”?", sidebarText(kept)];
     alert.informativeText = [NSString stringWithFormat:@"It holds %@. Ungroup keeps them, out of any folder. Close Tabs closes its tabs%@.",
-                                                       held, bookmarks != 0 ? @" and removes its bookmarks from bookmarks.toml" : @""];
+                                                       held, bookmarks != 0 ? [NSString stringWithFormat:@" and removes its bookmarks from %@", file] : @""];
+    // Order stays Ungroup / Close Tabs / Cancel so First/SecondButtonReturn
+    // keep their meaning; the destructive one is marked for the system.
     [alert addButtonWithTitle:@"Ungroup"];
-    [alert addButtonWithTitle:@"Close Tabs"];
+    NSButton* const closeBtn = [alert addButtonWithTitle:@"Close Tabs"];
+    if (@available(macOS 11.0, *)) {
+        closeBtn.hasDestructiveAction = YES;
+    }
     [alert addButtonWithTitle:@"Cancel"];
+    SidebarAlive* const guard = alive;
+    SidebarTabsUi* const self = this;
     [alert beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+        // `kept` points into pool memory: bail before it is used if the
+        // pool is gone (B9).
+        if (!guard->alive) {
+            return;
+        }
         if (response == NSAlertFirstButtonReturn) {
-            commitDeleteFolder(kept, false);
+            self->commitDeleteFolder(kept, false);
         } else if (response == NSAlertSecondButtonReturn) {
-            commitDeleteFolder(kept, true);
+            self->commitDeleteFolder(kept, true);
         }
     }];
 }
@@ -1934,7 +2162,15 @@ void SidebarTabsUi::tabOpened() {
     if (sessions == nullptr) {
         return;
     }
-    sessions->newSession();
+    // Spawn errors are recoverable (session.cpp's NewTab chord says the
+    // same warning); none of them may reach AppKit as a foreign exception.
+    try {
+        sessions->newSession();
+    } catch (Exception& error) {
+        sysE << StringView(u8"Warning: cannot open a new tab: ") << error.description() << endL;
+    } catch (...) {
+        sysE << StringView(u8"Warning: cannot open a new tab\n") << endL;
+    }
     composer.window->requestFrame();
     endPeekSoon();
 }
@@ -1972,11 +2208,193 @@ void SidebarTabsUi::tabOpened() {
 
 @end
 
+// The immutable identity of a context menu's row (B7): the list may move
+// while the menu is open, so every item carries what its row *is* and the
+// action resolves the live index at click time. `name` is the folder
+// identity for a label row, the destination folder for a move item;
+// `icon` carries only the chosen SF Symbol id.
+@interface SidebarMenuTarget : NSObject {
+@public
+    u64 pane;          // 0 for a label row
+    u64 bookmark;      // 0 for an ordinary tab
+    BOOL isLabel;
+    BOOL closed;
+    NSString* name;
+    NSString* icon;
+}
+@end
+@implementation SidebarMenuTarget
+- (void)dealloc {
+    [name release];
+    [icon release];
+    [super dealloc];
+}
+@end
+
+// One VoiceOver row: a child element of the panel carrying the same
+// immutable identity the context menu uses. Retains the view so a
+// VoiceOver-held element never dangles; the view does not retain its
+// children, so no cycle.
+@interface SidebarRowElement : NSAccessibilityElement {
+    TerminalSidebarView* sidebar;   // retained
+    SidebarMenuTarget* target;      // retained
+    BOOL isPlus;
+}
+- (instancetype)initWithSidebar:(TerminalSidebarView*)view target:(SidebarMenuTarget*)t plus:(BOOL)plus;
+@end
+@implementation SidebarRowElement
+- (instancetype)initWithSidebar:(TerminalSidebarView*)view target:(SidebarMenuTarget*)t plus:(BOOL)plus {
+    self = [super init];
+    if (self != nil) {
+        sidebar = [view retain];
+        target = [t retain];
+        isPlus = plus;
+    }
+    return self;
+}
+- (void)dealloc {
+    [sidebar release];
+    [target release];
+    [super dealloc];
+}
+- (BOOL)accessibilityPerformPress {
+    if (sidebar == nil || sidebar->owner == nullptr) {
+        return NO;
+    }
+    SidebarTabsUi* owner = sidebar->owner;
+    if (isPlus) {
+        owner->tabOpened();
+        return YES;
+    }
+    const long long r = [sidebar rowForTarget:target];
+    if (r < 0) {
+        return NO;
+    }
+    if (owner->rows[(size_t)(r)].label) {
+        owner->folderToggled((size_t)(r));
+    } else {
+        owner->rowSelected((size_t)(r));
+    }
+    return YES;
+}
+@end
+
+// The header's toggle as a VoiceOver button: the same retain shape.
+@interface SidebarToggleElement : NSAccessibilityElement {
+    TerminalPanelHeaderView* header;   // retained
+}
+- (instancetype)initWithHeader:(TerminalPanelHeaderView*)view;
+@end
+@implementation SidebarToggleElement
+- (instancetype)initWithHeader:(TerminalPanelHeaderView*)view {
+    self = [super init];
+    if (self != nil) {
+        header = [view retain];
+    }
+    return self;
+}
+- (void)dealloc {
+    [header release];
+    [super dealloc];
+}
+- (BOOL)accessibilityPerformPress {
+    if (header == nil || header->owner == nullptr) {
+        return NO;
+    }
+    header->owner->toggle();
+    return YES;
+}
+@end
+
 @implementation TerminalSidebarView
 
 // Row zero at the top, which is the only order a tab list reads in.
 - (BOOL)isFlipped {
     return YES;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame {
+    self = [super initWithFrame:frame];
+    if (self != nil) {
+        pressRow = -1;
+        hoverRow = (NSUInteger)-1;
+        dragging = NO;
+        dropOnLabel = NO;
+        dropIndex = 0;
+        scrollOffset = 0;
+        barAlpha = 0;
+    }
+    return self;
+}
+
+// Bounds shifted so owner->rowRect(listBounds, at) answers in the view's
+// own scrolled coordinates, while NSMaxY stays the viewport bottom (the
+// whole-row bottom clip is preserved).
+- (NSRect)listBounds {
+    const NSRect b = self.bounds;
+    return NSMakeRect(NSMinX(b), NSMinY(b) - scrollOffset, b.size.width, b.size.height + scrollOffset);
+}
+
+- (void)scrollWheel:(NSEvent*)event {
+    if (owner == nullptr) {
+        [super scrollWheel:event];
+        return;
+    }
+    const size_t count = (size_t)(owner->labels.count);
+    const double* heights = owner->heights.length() == count && count != 0 ? owner->heights.data() : nullptr;
+    const double content = sidebarScrollContentHeight(heights, count);
+    const double maxScroll = sidebarScrollMax(content, self.bounds.size.height - owner->listInset());
+    if (maxScroll <= 0) {
+        [super scrollWheel:event];
+        return;
+    }
+    CGFloat delta = event.scrollingDeltaY;
+    if (!event.hasPreciseScrollingDeltas) {
+        delta *= sidebarRowHeight;
+    }
+    // Flipped view: scrolling down (revealing lower rows) increases the
+    // offset; scrollingDeltaY is negative for that gesture, so subtract it.
+    const CGFloat next = (CGFloat)(sidebarScrollClamp(scrollOffset - delta, maxScroll));
+    if (next != scrollOffset) {
+        scrollOffset = next;
+        [self closePopover];
+        owner->applyPill();
+        owner->placeEdit();
+        self.needsDisplay = YES;
+        [self.window invalidateCursorRectsForView:self];
+        NSAccessibilityPostNotification(self, NSAccessibilityLayoutChangedNotification);
+    }
+    [self showScrollbar];
+}
+
+- (void)showScrollbar {
+    barAlpha = 0.45;
+    self.needsDisplay = YES;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(fadeScrollbar) object:nil];
+    [self performSelector:@selector(fadeScrollbar) withObject:nil afterDelay:0.9];
+}
+
+- (void)fadeScrollbar {
+    barAlpha = 0;
+    self.needsDisplay = YES;
+}
+
+- (void)scrollRowIntoView:(size_t)at {
+    if (owner == nullptr) {
+        return;
+    }
+    const size_t count = (size_t)(owner->labels.count);
+    const double* heights = owner->heights.length() == count && count != 0 ? owner->heights.data() : nullptr;
+    const double next = sidebarScrollRowOffset(scrollOffset, self.bounds.size.height, owner->listInset(), heights, count, at);
+    if (next != scrollOffset) {
+        scrollOffset = (CGFloat)(next);
+        [self closePopover];
+        owner->applyPill();
+        owner->placeEdit();
+        self.needsDisplay = YES;
+        [self.window invalidateCursorRectsForView:self];
+        NSAccessibilityPostNotification(self, NSAccessibilityLayoutChangedNotification);
+    }
 }
 
 - (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
@@ -2020,6 +2438,9 @@ void SidebarTabsUi::tabOpened() {
 - (void)drawRect:(NSRect)dirty {
     (void)dirty;
     const NSRect bounds = self.bounds;
+    // The list's own scrolled coordinates: rowRect(list, at) answers where
+    // the row is drawn, while NSMaxY(list) stays the viewport bottom.
+    const NSRect list = [self listBounds];
     // Every shade here is opts->fg mixed into opts->bg, rather than a
     // system label tier, for the reason spelled out at length in
     // ui_csd_tabs.mm: the tiers are tuned for the standard material and
@@ -2057,9 +2478,22 @@ void SidebarTabsUi::tabOpened() {
             ? sidebarMix(panel, foreground, (fraction - sidebarPanelTint) / (1.0 - sidebarPanelTint))
             : sidebarMix(background, foreground, fraction);
     };
-    NSColor* const separator = shade(0.30);
+    // Accessibility display options, read live: the system can flip them
+    // while the window is up (the workspace notification repaints).
+    NSWorkspace* const ws = NSWorkspace.sharedWorkspace;
+    const BOOL reduceTransparency = ws.accessibilityDisplayShouldReduceTransparency;
+    const BOOL increaseContrast = ws.accessibilityDisplayShouldIncreaseContrast;
+    // Status dots and the drop indicator: on a light panel the bright
+    // palette washes out; the darker one keeps >= 3:1 (sidebarContrast).
+    const bool darkStatus = sidebarUseDarkStatus(terminalColorFromNsColor(panel));
+    NSColor* const separator = shade(increaseContrast ? 0.5 : 0.30);
     NSColor* const activeFill = shade(0.20);
     NSColor* const hoverFill = shade(0.12);
+    // An inactive window's selection stays marked (accent bar, semibold
+    // title) but quieter: half-strength bar, hover-tier pill.
+    const BOOL windowActive = self.window == nil || self.window.isKeyWindow;
+    NSColor* const accentBar = windowActive ? accent : [accent colorWithAlphaComponent:0.5];
+    NSColor* const activePillFill = windowActive ? activeFill : hoverFill;
     NSColor* const idleText = shade(0.62);
     NSColor* const dimText = shade(0.42);
 
@@ -2145,11 +2579,18 @@ void SidebarTabsUi::tabOpened() {
     NSColor* const layeredActiveFill = [tabInk colorWithAlphaComponent:tabAlpha];
     NSColor* const layeredHoverFill = [tabInk colorWithAlphaComponent:tabAlpha / 2];
     NSColor* const layeredActiveEdge = [tabInk colorWithAlphaComponent:0.10];
+    NSColor* const layeredActivePillFill = windowActive ? layeredActiveFill : layeredHoverFill;
     if (layeredSurface) {
         // Nothing: the surface underneath is the panel.
     } else if (glassSurface) {
-        [nsColorFromTerminalColor(owner->composer.vtConfig.config->fg, sidebarGlassTone) setFill];
-        NSRectFillUsingOperation(bounds, NSCompositingOperationSourceOver);
+        if (reduceTransparency) {
+            // The user asked for solid backgrounds: no glass tone.
+            [panel setFill];
+            NSRectFill(bounds);
+        } else {
+            [nsColorFromTerminalColor(owner->composer.vtConfig.config->fg, sidebarGlassTone) setFill];
+            NSRectFillUsingOperation(bounds, NSCompositingOperationSourceOver);
+        }
     } else if (tint >= 1.0) {
         [panel setFill];
         NSRectFill(bounds);
@@ -2186,6 +2627,11 @@ void SidebarTabsUi::tabOpened() {
         [separator setFill];
         NSRectFill(NSMakeRect(NSMaxX(bounds) - 1, NSMinY(bounds), 1, bounds.size.height));
     }
+
+    // Scrolled rows never enter the fixed title-bar reserve: everything
+    // below the fills is clipped to the visible list area.
+    [NSGraphicsContext saveGraphicsState];
+    NSRectClip(NSMakeRect(NSMinX(bounds), listInset, bounds.size.width, bounds.size.height - listInset));
 
     // The title line is whatever the shell set, which is a command at the
     // head and often a path at the tail; both ends carry meaning, so it
@@ -2259,7 +2705,7 @@ void SidebarTabsUi::tabOpened() {
     // encloses the pills with a little air rather than running edge to
     // edge, and stops at the last row that is drawn whole.
     NSColor* const groupFill = layeredSurface ? [tabInk colorWithAlphaComponent:tabAlpha / 3] : shade(0.10);
-    NSColor* const groupEdge = layeredSurface ? [tabInk colorWithAlphaComponent:0.12] : shade(0.22);
+    NSColor* const groupEdge = layeredSurface ? [tabInk colorWithAlphaComponent:0.12] : shade(increaseContrast ? 0.5 : 0.22);
     const CGFloat groupRadius = (layeredSurface ? sidebarLayeredPillRadius : sidebarPillRadius) + sidebarGroupInset;
     const Vector<TabRow>& rowModels = owner->rows;
     for (size_t first = 0; first < rowModels.length() && first < (size_t)(count); ++first) {
@@ -2268,7 +2714,7 @@ void SidebarTabsUi::tabOpened() {
         }
         NSRect frame = NSZeroRect;
         for (size_t at = first; at < rowModels.length() && at < (size_t)(count); ++at) {
-            const NSRect pill = sidebarPillFor(bounds, owner->rowRect(bounds, at));
+            const NSRect pill = sidebarPillFor(list, owner->rowRect(list, at));
             if (NSIsEmptyRect(pill)) {
                 break;
             }
@@ -2284,7 +2730,7 @@ void SidebarTabsUi::tabOpened() {
         [groupFill setFill];
         [shape fill];
         [groupEdge setStroke];
-        shape.lineWidth = 1;
+        shape.lineWidth = increaseContrast ? 2 : 1;
         [shape stroke];
 
         // The group's map, in the frame's top-right corner: the split drawn
@@ -2326,8 +2772,8 @@ void SidebarTabsUi::tabOpened() {
             while (last + 1 < owner->rows.length() && !owner->rows[last + 1].label && owner->rows[last + 1].folder == folder) {
                 ++last;
             }
-            const NSRect top = owner->rowRect(bounds, head);
-            const CGFloat until = min(NSMaxY(owner->rowRect(bounds, last)), NSMaxY(bounds));
+            const NSRect top = owner->rowRect(list, head);
+            const CGFloat until = min(NSMaxY(owner->rowRect(list, last)), NSMaxY(bounds));
             const NSRect group = NSMakeRect(NSMinX(top) + sidebarPillInset, NSMinY(top) + 1, NSWidth(top) - sidebarPillInset * 2, until - NSMinY(top) - 2);
             const CGFloat radius = (layeredSurface ? sidebarLayeredPillRadius : sidebarPillRadius) + sidebarGroupInset;
             [groupFill setFill];
@@ -2343,8 +2789,8 @@ void SidebarTabsUi::tabOpened() {
         while (last + 1 < owner->rows.length() && !owner->rows[last + 1].label && owner->rows[last + 1].folder == folder) {
             ++last;
         }
-        const NSRect top = owner->rowRect(bounds, hoverRow);
-        const NSRect bottom = owner->rowRect(bounds, last);
+        const NSRect top = owner->rowRect(list, hoverRow);
+        const NSRect bottom = owner->rowRect(list, last);
         const CGFloat until = min(NSMaxY(bottom), NSMaxY(bounds));
         const NSRect group = NSMakeRect(NSMinX(top) + sidebarPillInset, NSMinY(top) + 1, NSWidth(top) - sidebarPillInset * 2, until - NSMinY(top) - 2);
         const CGFloat radius = layeredSurface ? sidebarLayeredPillRadius : sidebarPillRadius;
@@ -2352,8 +2798,12 @@ void SidebarTabsUi::tabOpened() {
         [[NSBezierPath bezierPathWithRoundedRect:group xRadius:radius yRadius:radius] fill];
     }
     for (NSUInteger at = 0; at < count; ++at) {
-        const NSRect row = owner->rowRect(bounds, (size_t)(at));
-        if (NSMaxY(row) > NSMaxY(bounds)) {
+        const NSRect row = owner->rowRect(list, (size_t)(at));
+        if (NSMaxY(row) <= NSMinY(bounds)) {
+            // Fully above the viewport: scrolled past, drawn nowhere.
+            continue;
+        }
+        if (NSMaxY(row) > NSMaxY(list)) {
             // A window too short for every tab shows the ones that fit
             // whole; the chords reach the rest. Half a row drawn at the
             // bottom edge is what a list like this must never look like.
@@ -2434,9 +2884,9 @@ void SidebarTabsUi::tabOpened() {
             // on any theme, with a hairline of the same ink around the
             // active one. Hover is the same shape, fainter and unlined.
             if (isActive || isHovered) {
-                const NSRect pill = NSInsetRect(sidebarPillFor(bounds, row), 0.5, 0.5);
+                const NSRect pill = NSInsetRect(sidebarPillFor(list, row), 0.5, 0.5);
                 NSBezierPath* const shape = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:sidebarLayeredPillRadius yRadius:sidebarLayeredPillRadius];
-                [(isActive ? layeredActiveFill : layeredHoverFill) setFill];
+                [(isActive ? layeredActivePillFill : layeredHoverFill) setFill];
                 [shape fill];
                 if (isActive) {
                     [layeredActiveEdge setStroke];
@@ -2453,8 +2903,8 @@ void SidebarTabsUi::tabOpened() {
             // are not active: the user asked for the active tab to float, not
             // for the pointer to carry a pane of glass around the list.
         } else if (isActive || isHovered) {
-            [(isActive ? activeFill : hoverFill) setFill];
-            [[NSBezierPath bezierPathWithRoundedRect:sidebarPillFor(bounds, row) xRadius:sidebarPillRadius yRadius:sidebarPillRadius] fill];
+            [(isActive ? activePillFill : hoverFill) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:sidebarPillFor(list, row) xRadius:sidebarPillRadius yRadius:sidebarPillRadius] fill];
         }
         if (isActive && !layeredSurface) {
             // Two marks rather than one: the pill, and a cursor-colored
@@ -2463,7 +2913,7 @@ void SidebarTabsUi::tabOpened() {
             // grid otherwise - so the active tab stays identifiable on a
             // theme where the pill alone is too subtle, which is the
             // whole job of this row.
-            [accent setFill];
+            [accentBar setFill];
             NSRectFill(NSMakeRect(NSMinX(row), NSMinY(row) + 4, 3, row.size.height - 8));
         }
         const TabRow* const rowModel = at < owner->rows.length() ? &owner->rows[at] : nullptr;
@@ -2522,15 +2972,15 @@ void SidebarTabsUi::tabOpened() {
                 const CGFloat mapRoom = rowModel->groupFirst ? sidebarGroupMapWidth + sidebarGroupMapRight : 0;
                 const NSRect dot = NSMakeRect(textRight - mapRoom - sidebarBookmarkDot, NSMidY(row) - sidebarBookmarkDot / 2, sidebarBookmarkDot, sidebarBookmarkDot);
                 if (state == BookmarkState::Unreachable) {
-                    [[NSColor colorWithSRGBRed:0xb0 / 255.0 green:0x64 / 255.0 blue:0x5e / 255.0 alpha:1] setFill];
+                    [nsColorFromTerminalColor(darkStatus ? Color{0x8f, 0x3b, 0x34} : Color{0xb0, 0x64, 0x5e}) setFill];
                     [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
                 } else if (rowModel->exited) {
                     NSBezierPath* const ring = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(dot, 0.75, 0.75)];
                     ring.lineWidth = 1.5;
-                    [[NSColor colorWithSRGBRed:0xe9 / 255.0 green:0xbd / 255.0 blue:0x6e / 255.0 alpha:1] setStroke];
+                    [nsColorFromTerminalColor(darkStatus ? Color{0x9a, 0x6b, 0x1f} : Color{0xe9, 0xbd, 0x6e}) setStroke];
                     [ring stroke];
                 } else {
-                    [[NSColor colorWithSRGBRed:0x7f / 255.0 green:0xe0 / 255.0 blue:0xa8 / 255.0 alpha:1] setFill];
+                    [nsColorFromTerminalColor(darkStatus ? Color{0x2e, 0x7d, 0x4f} : Color{0x7f, 0xe0, 0xa8}) setFill];
                     [[NSBezierPath bezierPathWithOvalInRect:dot] fill];
                 }
             }
@@ -2621,30 +3071,44 @@ void SidebarTabsUi::tabOpened() {
     // a faint rule; the user asked for the rule to go.
     // A row being dragged: a line in the gap it would land in.
     if (dragging && !dropOnLabel) {
-        const NSRect gap = owner->rowRect(bounds, (size_t)(dropIndex));
+        const NSRect gap = owner->rowRect(list, (size_t)(dropIndex));
         const CGFloat y = NSMinY(gap);
-        [[NSColor colorWithSRGBRed:0x8e / 255.0 green:0xc5 / 255.0 blue:0xff / 255.0 alpha:1] setFill];
+        [nsColorFromTerminalColor(darkStatus ? Color{0x2f, 0x6f, 0xbf} : Color{0x8e, 0xc5, 0xff}) setFill];
         // From the row it would land before: indented when that row is a
         // folder's, so the line says which side of the folder's edge it is.
         NSRectFill(NSMakeRect(NSMinX(gap) + sidebarTextInset, y - 1, textRight - NSMinX(gap) - sidebarTextInset, 2));
         [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMinX(gap) + sidebarTextInset - 3, y - 3, 6, 6)] fill];
     }
-    const NSRect plusRow = owner->rowRect(bounds, (size_t)(count));
-    if (NSMaxY(plusRow) > NSMaxY(bounds)) {
-        return;
+    const NSRect plusRow = owner->rowRect(list, (size_t)(count));
+    if (NSMaxY(plusRow) <= NSMaxY(list)) {
+        if (hovering && hoverRow == count) {
+            const NSRect pill = NSInsetRect(plusRow, sidebarPillInset, 2);
+            [(layeredSurface ? layeredHoverFill : hoverFill) setFill];
+            const CGFloat radius = layeredSurface ? sidebarLayeredPillRadius : sidebarPillRadius;
+            [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:radius yRadius:radius] fill];
+        }
+        NSString* const plus = @"+";
+        const NSSize plusSize = [plus sizeWithAttributes:numberAttributes];
+        // The separator hairline is the panel's trailing point and not part
+        // of the list, so the plus is centred on what is left of the width.
+        const CGFloat plusColumn = bounds.size.width - 1;
+        [plus drawAtPoint:NSMakePoint(NSMinX(bounds) + (plusColumn - plusSize.width) / 2, NSMinY(plusRow) + (sidebarRowHeight - plusSize.height) / 2) withAttributes:numberAttributes];
     }
-    if (hovering && hoverRow == count) {
-        const NSRect pill = NSInsetRect(plusRow, sidebarPillInset, 2);
-        [(layeredSurface ? layeredHoverFill : hoverFill) setFill];
-        const CGFloat radius = layeredSurface ? sidebarLayeredPillRadius : sidebarPillRadius;
-        [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:radius yRadius:radius] fill];
+
+    // The scrollbar thumb: a quiet hairline at the trailing edge, shown
+    // while scrolling or hovering and faded out after. Only when the list
+    // overflows at all.
+    const double content = sidebarScrollContentHeight(owner->heights.length() == count ? owner->heights.data() : nullptr, (size_t)(count));
+    const double maxScroll = sidebarScrollMax(content, bounds.size.height - listInset);
+    if (maxScroll > 0 && barAlpha > 0) {
+        const CGFloat vh = bounds.size.height - listInset;
+        const CGFloat thumbH = max((CGFloat)(24), (CGFloat)(vh * vh / content));
+        const CGFloat thumbY = listInset + (CGFloat)(scrollOffset / content * vh);
+        const NSRect thumb = NSMakeRect(NSMaxX(bounds) - 5, thumbY, 3, thumbH);
+        [[foreground colorWithAlphaComponent:barAlpha] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:thumb xRadius:1.5 yRadius:1.5] fill];
     }
-    NSString* const plus = @"+";
-    const NSSize plusSize = [plus sizeWithAttributes:numberAttributes];
-    // The separator hairline is the panel's trailing point and not part
-    // of the list, so the plus is centred on what is left of the width.
-    const CGFloat plusColumn = bounds.size.width - 1;
-    [plus drawAtPoint:NSMakePoint(NSMinX(bounds) + (plusColumn - plusSize.width) / 2, NSMinY(plusRow) + (sidebarRowHeight - plusSize.height) / 2) withAttributes:numberAttributes];
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 - (void)setFrameSize:(NSSize)size {
@@ -2656,6 +3120,11 @@ void SidebarTabsUi::tabOpened() {
     // pinned by its own mask and the height is all the conversion needs.
     if (owner != nullptr) {
         owner->applyPill();
+        // A shrinking window never leaves the offset past the new max.
+        const size_t count = (size_t)(owner->labels.count);
+        const double* heights = owner->heights.length() == count && count != 0 ? owner->heights.data() : nullptr;
+        const double maxScroll = sidebarScrollMax(sidebarScrollContentHeight(heights, count), self.bounds.size.height - owner->listInset());
+        scrollOffset = (CGFloat)(sidebarScrollClamp(scrollOffset, maxScroll));
     }
 }
 
@@ -2672,6 +3141,66 @@ void SidebarTabsUi::tabOpened() {
     [self addTrackingArea:tracking];
 }
 
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    // The workspace's accessibility display options can flip while the
+    // window is up: re-derive the layers, the pill and the paint. One
+    // registration, renewed on every move (the center is the workspace's
+    // own, not the window's).
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
+    if (self.window != nil) {
+        [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(displayOptionsChanged:) name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
+    }
+    // The window's key state: hover and the pop-over go when it loses
+    // key, and the selection paint quiets (drawRect:).
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
+    if (self.window != nil) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowDidResignKey:) name:NSWindowDidResignKeyNotification object:self.window];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowDidBecomeKey:) name:NSWindowDidBecomeKeyNotification object:self.window];
+    }
+}
+
+- (void)windowDidResignKey:(NSNotification*)note {
+    (void)note;
+    hovering = NO;
+    hoverRow = (NSUInteger)-1;
+    [self closePopover];
+    self.needsDisplay = YES;
+}
+
+- (void)windowDidBecomeKey:(NSNotification*)note {
+    (void)note;
+    self.needsDisplay = YES;
+}
+
+- (void)displayOptionsChanged:(NSNotification*)note {
+    (void)note;
+    if (owner != nullptr) {
+        owner->applyLayers();
+        owner->applyPill();
+        self.needsDisplay = YES;
+    }
+}
+
+// Every row is a click target, the "+" row included: the pointing hand
+// says so. The rects follow the scroll (invalidateCursorRectsForView:).
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    if (owner == nullptr) {
+        return;
+    }
+    const NSRect list = [self listBounds];
+    const NSUInteger count = owner->labels.count;
+    for (NSUInteger at = 0; at <= count; ++at) {
+        const NSRect row = owner->rowRect(list, (size_t)(at));
+        if (NSMaxY(row) <= NSMinY(self.bounds) || NSMinY(row) >= NSMaxY(self.bounds)) {
+            continue;
+        }
+        [self addCursorRect:row cursor:NSCursor.pointingHandCursor];
+    }
+}
+
 - (void)dealloc {
     // Paired with the alloc above: the panel's view is released by hand
     // when cmd+b or a reload puts it away, and the tracking area has to
@@ -2684,6 +3213,9 @@ void SidebarTabsUi::tabOpened() {
     [self closePopover];
     [popoverFolder release];
     delete popoverRows;
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
     [super dealloc];
 }
 
@@ -2707,6 +3239,14 @@ void SidebarTabsUi::tabOpened() {
 
 - (void)mouseEntered:(NSEvent*)event {
     [self hoverAt:[self convertPoint:event.locationInWindow fromView:nil]];
+    if (owner != nullptr) {
+        const size_t count = (size_t)(owner->labels.count);
+        const double* heights = owner->heights.length() == count && count != 0 ? owner->heights.data() : nullptr;
+        const double maxScroll = sidebarScrollMax(sidebarScrollContentHeight(heights, count), self.bounds.size.height - owner->listInset());
+        if (maxScroll > 0) {
+            [self showScrollbar];
+        }
+    }
 }
 
 - (void)mouseMoved:(NSEvent*)event {
@@ -2725,7 +3265,9 @@ void SidebarTabsUi::tabOpened() {
 - (long long)rowAtPoint:(NSPoint)point {
     const size_t count = (size_t)(owner->labels.count);
     const double* const heights = owner->heights.length() == count && count != 0 ? owner->heights.data() : nullptr;
-    return sidebarTabsRowAtHeights(self.bounds.size.height, point.y - NSMinY(self.bounds), heights, count, (double)(owner->listInset()));
+    return sidebarTabsRowAtHeights(self.bounds.size.height + scrollOffset,
+                                   point.y - NSMinY(self.bounds) + scrollOffset,
+                                   heights, count, (double)(owner->listInset()));
 }
 
 - (void)mouseDown:(NSEvent*)event {
@@ -2758,7 +3300,7 @@ void SidebarTabsUi::tabOpened() {
             }
             return;
         }
-        if (sidebarTabsPinAt(point.x - NSMinX(self.bounds), NSMinX(owner->rowRect(self.bounds, (size_t)(row))) - NSMinX(self.bounds)) && owner->rowPinnable((size_t)(row))) {
+        if (sidebarTabsPinAt(point.x - NSMinX(self.bounds), NSMinX(owner->rowRect([self listBounds], (size_t)(row))) - NSMinX(self.bounds)) && owner->rowPinnable((size_t)(row))) {
             owner->rowPinned((size_t)(row));
             return;
         }
@@ -2773,6 +3315,27 @@ void SidebarTabsUi::tabOpened() {
     owner->tabOpened();
 }
 
+// The live row a menu target stands for, or -1 when it has gone (B7).
+// A label row is found by its folder name; an ordinary row by the pane,
+// bookmark and closed state it was built from - never by a stale index.
+- (long long)rowForTarget:(SidebarMenuTarget*)target {
+    if (target == nil || owner == nullptr) {
+        return -1;
+    }
+    const StringView name(target->name != nil ? target->name.UTF8String : "");
+    for (size_t at = 0; at < owner->rows.length(); ++at) {
+        const TabRow& row = owner->rows[at];
+        if (target->isLabel) {
+            if (row.label && row.folder == name) {
+                return (long long)(at);
+            }
+        } else if (!row.label && row.pane == target->pane && row.bookmark == target->bookmark && row.closed == target->closed) {
+            return (long long)(at);
+        }
+    }
+    return -1;
+}
+
 // The context menu: what can be done to the row under the pointer - a
 // tab, a bookmark, a folder's label - and a new folder anywhere.
 - (NSMenu*)menuForEvent:(NSEvent*)event {
@@ -2782,33 +3345,47 @@ void SidebarTabsUi::tabOpened() {
     const NSUInteger count = owner->labels.count;
     NSMenu* const menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
     menu.autoenablesItems = NO;
-    auto add = [&](NSMenu* into, NSString* title, SEL action, long long tag, NSString* represented) -> NSMenuItem* {
+    auto add = [&](NSMenu* into, NSString* title, SEL action, SidebarMenuTarget* target) -> NSMenuItem* {
         NSMenuItem* const item = [into addItemWithTitle:title action:action keyEquivalent:@""];
         item.target = self;
-        item.tag = (NSInteger)(tag);
-        item.representedObject = represented;
+        item.representedObject = target;
         return item;
     };
     if (row >= 0 && (NSUInteger)(row) < count) {
         const TabRow& model = owner->rows[(size_t)(row)];
+        SidebarMenuTarget* const target = [[[SidebarMenuTarget alloc] init] autorelease];
+        target->isLabel = model.label;
+        target->closed = model.closed;
+        target->pane = model.label ? 0 : model.pane;
+        target->bookmark = model.label ? 0 : model.bookmark;
+        target->name = model.label ? [sidebarText(model.folder) retain] : nil;
         if (model.label) {
-            add(menu, model.collapsed ? @"Show Contents" : @"Hide Contents", @selector(menuToggle:), row, nil);
-            add(menu, @"Rename Folder…", @selector(menuRename:), row, nil);
+            add(menu, model.collapsed ? @"Show Contents" : @"Hide Contents", @selector(menuToggle:), target);
+            add(menu, @"Rename Folder…", @selector(menuRename:), target);
             NSMenuItem* const iconItem = [menu addItemWithTitle:@"Icon" action:nil keyEquivalent:@""];
             NSMenu* const icons = [[[NSMenu alloc] initWithTitle:@"Icon"] autorelease];
             const FolderStyle* const style = owner->composer.bookmarks != nullptr ? owner->composer.bookmarks->style(model.folder) : nullptr;
             NSString* const current = style != nullptr ? sidebarText(style->icon) : @"";
-            NSMenuItem* const none = add(icons, @"No Icon", @selector(menuIcon:), row, @"");
+            NSString* const folder = sidebarText(model.folder);
+            SidebarMenuTarget* const noneTarget = [[[SidebarMenuTarget alloc] init] autorelease];
+            noneTarget->isLabel = YES;
+            noneTarget->name = [folder retain];
+            noneTarget->icon = [@"" retain];
+            NSMenuItem* const none = add(icons, @"No Icon", @selector(menuIcon:), noneTarget);
             none.state = current.length == 0 ? NSControlStateValueOn : NSControlStateValueOff;
             [icons addItem:[NSMenuItem separatorItem]];
             for (NSString* const name : sidebarFolderIcons) {
-                NSMenuItem* const item = add(icons, name, @selector(menuIcon:), row, name);
+                SidebarMenuTarget* const iconTarget = [[[SidebarMenuTarget alloc] init] autorelease];
+                iconTarget->isLabel = YES;
+                iconTarget->name = [folder retain];
+                iconTarget->icon = [name retain];
+                NSMenuItem* const item = add(icons, sidebarFolderIconTitle(name), @selector(menuIcon:), iconTarget);
                 item.image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
                 item.state = [current isEqualToString:name] ? NSControlStateValueOn : NSControlStateValueOff;
             }
             iconItem.submenu = icons;
             [menu addItem:[NSMenuItem separatorItem]];
-            add(menu, @"Delete Folder…", @selector(menuDeleteFolder:), row, nil);
+            add(menu, @"Delete Folder…", @selector(menuDeleteFolder:), target);
             [menu addItem:[NSMenuItem separatorItem]];
         } else {
             NSMenuItem* const moveItem = [menu addItemWithTitle:@"Move to Folder" action:nil keyEquivalent:@""];
@@ -2818,47 +3395,57 @@ void SidebarTabsUi::tabOpened() {
                 owner->composer.sessions->folders(order);
             }
             for (const StringView folder : order) {
-                NSMenuItem* const item = add(folders, sidebarText(folder), @selector(menuMoveToFolder:), row, sidebarText(folder));
+                SidebarMenuTarget* const moveTarget = [[[SidebarMenuTarget alloc] init] autorelease];
+                moveTarget->isLabel = NO;
+                moveTarget->closed = model.closed;
+                moveTarget->pane = model.pane;
+                moveTarget->bookmark = model.bookmark;
+                moveTarget->name = [sidebarText(folder) retain];
+                NSMenuItem* const item = add(folders, sidebarText(folder), @selector(menuMoveToFolder:), moveTarget);
                 item.state = folder == model.folder ? NSControlStateValueOn : NSControlStateValueOff;
                 item.enabled = folder != model.folder;
             }
             if (order.length() != 0) {
                 [folders addItem:[NSMenuItem separatorItem]];
             }
-            add(folders, @"New Folder…", @selector(menuMoveToNewFolder:), row, nil);
+            add(folders, @"New Folder…", @selector(menuMoveToNewFolder:), target);
             moveItem.submenu = folders;
             if (!model.folder.empty()) {
-                add(menu, @"Remove from Folder", @selector(menuRemoveFromFolder:), row, nil);
+                add(menu, @"Remove from Folder", @selector(menuRemoveFromFolder:), target);
             }
-            add(menu, model.bookmark != 0 ? @"Rename Bookmark…" : @"Rename Tab…", @selector(menuRenameTab:), row, nil);
+            add(menu, model.bookmark != 0 ? @"Rename Bookmark…" : @"Rename Tab…", @selector(menuRenameTab:), target);
             if (owner->rowPinnable((size_t)(row))) {
                 const bool pinned = model.bookmark != 0 && owner->composer.bookmarks != nullptr && owner->composer.bookmarks->find(model.bookmark) != nullptr;
-                add(menu, pinned ? (model.closed ? @"Remove Bookmark" : @"Unpin Tab") : @"Pin Tab", @selector(menuPin:), row, nil);
+                add(menu, pinned ? (model.closed ? @"Remove Bookmark" : @"Unpin Tab") : @"Pin Tab", @selector(menuPin:), target);
             }
             if (!model.closed) {
                 [menu addItem:[NSMenuItem separatorItem]];
-                add(menu, @"Close Tab", @selector(menuClose:), row, nil);
+                add(menu, @"Close Tab", @selector(menuClose:), target);
             }
             [menu addItem:[NSMenuItem separatorItem]];
         }
     }
-    add(menu, @"New Folder", @selector(newFolderFromMenu:), -1, nil);
+    add(menu, @"New Folder", @selector(newFolderFromMenu:), nil);
     return menu;
 }
 
 - (void)menuMoveToFolder:(NSMenuItem*)item {
-    NSString* const folder = item.representedObject;
-    owner->rowDropped((size_t)(item.tag), StringView(folder.UTF8String), owner->composer.sessions != nullptr ? owner->composer.sessions->count() : 0);
+    const long long r = [self rowForTarget:item.representedObject];
+    if (r < 0) {
+        return;
+    }
+    NSString* const folder = ((SidebarMenuTarget*)item.representedObject)->name;
+    owner->rowDropped((size_t)(r), StringView(folder.UTF8String), owner->composer.sessions != nullptr ? owner->composer.sessions->count() : 0);
 }
 
 - (void)menuMoveToNewFolder:(NSMenuItem*)item {
-    // The row's tab or bookmark is remembered before the folder is made:
-    // making it redraws the list and the row's index may move.
-    const size_t row = (size_t)(item.tag);
-    if (row >= owner->rows.length()) {
+    const long long r = [self rowForTarget:item.representedObject];
+    if (r < 0) {
         return;
     }
-    const TabRow model = owner->rows[row];
+    // The row's tab or bookmark is remembered before the folder is made:
+    // making it redraws the list and the row's index may move.
+    const TabRow model = owner->rows[(size_t)(r)];
     const StringView folder = owner->folderCreated();
     if (folder.empty()) {
         return;
@@ -2873,44 +3460,73 @@ void SidebarTabsUi::tabOpened() {
 }
 
 - (void)menuRemoveFromFolder:(NSMenuItem*)item {
-    owner->rowDropped((size_t)(item.tag), StringView(), owner->composer.sessions != nullptr ? owner->composer.sessions->count() : 0);
+    const long long r = [self rowForTarget:item.representedObject];
+    if (r < 0) {
+        return;
+    }
+    owner->rowDropped((size_t)(r), StringView(), owner->composer.sessions != nullptr ? owner->composer.sessions->count() : 0);
 }
 
 - (void)menuPin:(NSMenuItem*)item {
-    owner->rowPinned((size_t)(item.tag));
+    const long long r = [self rowForTarget:item.representedObject];
+    if (r < 0) {
+        return;
+    }
+    owner->rowPinned((size_t)(r));
 }
 
 - (void)menuClose:(NSMenuItem*)item {
-    owner->rowClosed((size_t)(item.tag));
+    const long long r = [self rowForTarget:item.representedObject];
+    if (r < 0) {
+        return;
+    }
+    owner->rowClosed((size_t)(r));
 }
 
 - (void)menuToggle:(NSMenuItem*)item {
-    owner->folderToggled((size_t)(item.tag));
+    const long long r = [self rowForTarget:item.representedObject];
+    if (r < 0) {
+        return;
+    }
+    owner->folderToggled((size_t)(r));
 }
 
 - (void)menuRename:(NSMenuItem*)item {
-    const size_t row = (size_t)(item.tag);
-    if (row < owner->rows.length() && owner->rows[row].label) {
-        owner->beginRename(owner->rows[row].folder);
+    const long long r = [self rowForTarget:item.representedObject];
+    if (r < 0) {
+        return;
+    }
+    if (owner->rows[(size_t)(r)].label) {
+        owner->beginRename(owner->rows[(size_t)(r)].folder);
     }
 }
 
 - (void)menuRenameTab:(NSMenuItem*)item {
-    owner->beginRenameTab((size_t)(item.tag));
+    const long long r = [self rowForTarget:item.representedObject];
+    if (r < 0) {
+        return;
+    }
+    owner->beginRenameTab((size_t)(r));
 }
 
 - (void)menuIcon:(NSMenuItem*)item {
-    const size_t row = (size_t)(item.tag);
-    if (row < owner->rows.length() && owner->rows[row].label) {
-        NSString* const icon = item.representedObject;
-        owner->folderIconChosen(owner->rows[row].folder, StringView(icon.UTF8String));
+    const long long r = [self rowForTarget:item.representedObject];
+    if (r < 0) {
+        return;
+    }
+    SidebarMenuTarget* const t = item.representedObject;
+    if (owner->rows[(size_t)(r)].label && t->icon != nil) {
+        owner->folderIconChosen(owner->rows[(size_t)(r)].folder, StringView(t->icon.UTF8String));
     }
 }
 
 - (void)menuDeleteFolder:(NSMenuItem*)item {
-    const size_t row = (size_t)(item.tag);
-    if (row < owner->rows.length() && owner->rows[row].label) {
-        owner->beginDeleteFolder(owner->rows[row].folder);
+    const long long r = [self rowForTarget:item.representedObject];
+    if (r < 0) {
+        return;
+    }
+    if (owner->rows[(size_t)(r)].label) {
+        owner->beginDeleteFolder(owner->rows[(size_t)(r)].folder);
     }
 }
 
@@ -2947,7 +3563,7 @@ void SidebarTabsUi::tabOpened() {
     folderPopover.animates = NO;
     [popoverFolder release];
     popoverFolder = [folder retain];
-    const NSRect anchor = owner->rowRect(self.bounds, row);
+    const NSRect anchor = owner->rowRect([self listBounds], row);
     [folderPopover showRelativeToRect:anchor ofView:self preferredEdge:NSRectEdgeMaxX];
 }
 
@@ -2977,18 +3593,44 @@ void SidebarTabsUi::tabOpened() {
     }
     if ((size_t)(index) >= count) {
         if (folder != nil) {
-            sessions->newSession();
-            sessions->dropTab(sessions->activeIndex(), StringView(folder.UTF8String), sessions->count());
+            // dropTab stays inside the try: it only runs when the spawn
+            // succeeded.
+            try {
+                sessions->newSession();
+                sessions->dropTab(sessions->activeIndex(), StringView(folder.UTF8String), sessions->count());
+            } catch (Exception& error) {
+                sysE << StringView(u8"Warning: cannot open a new tab: ") << error.description() << endL;
+            } catch (...) {
+                sysE << StringView(u8"Warning: cannot open a new tab\n") << endL;
+            }
         }
     } else if (row.closed) {
         const Bookmark* const bookmark = owner->composer.bookmarks != nullptr ? owner->composer.bookmarks->find(row.bookmark) : nullptr;
         if (bookmark != nullptr) {
-            sessions->openBookmark(*bookmark);
+            try {
+                sessions->openBookmark(*bookmark);
+            } catch (Exception& error) {
+                sysE << StringView(u8"Warning: cannot open bookmark: ") << error.description() << endL;
+            } catch (...) {
+                sysE << StringView(u8"Warning: cannot open bookmark\n") << endL;
+            }
         }
     } else {
         sessions->activatePane(row.pane);
+        // A kept pane whose child has exited: picking it from the pop-over
+        // runs it again, as rowSelected does for the same row in the list.
+        if (row.exited) {
+            try {
+                sessions->reconnect(row.pane);
+            } catch (Exception& error) {
+                sysE << StringView(u8"Warning: cannot reconnect pane: ") << error.description() << endL;
+            } catch (...) {
+                sysE << StringView(u8"Warning: cannot reconnect pane\n") << endL;
+            }
+        }
     }
     owner->composer.window->requestFrame();
+    owner->endPeekSoon();
 }
 
 - (void)peekCheck {
@@ -2999,6 +3641,76 @@ void SidebarTabsUi::tabOpened() {
 
 - (BOOL)popoverShown {
     return folderPopover != nil && folderPopover.shown;
+}
+
+// A press or drag in flight: the peek must not go while the pointer is
+// carrying a row, even if it has left the list (B6).
+- (BOOL)pressActive {
+    return pressRow >= 0 || dragging;
+}
+
+// VoiceOver: the panel is a group, the rows are its elements. Only the
+// visible ones are children - a scrolled-away row is reached by scrolling
+// (the layout-changed notification tells VoiceOver to re-read).
+- (BOOL)isAccessibilityElement {
+    return NO;
+}
+
+- (NSString*)accessibilityLabel {
+    return @"Sidebar";
+}
+
+- (NSString*)accessibilityRole {
+    return NSAccessibilityGroupRole;
+}
+
+- (NSArray*)accessibilityChildren {
+    if (owner == nullptr) {
+        return @[];
+    }
+    NSMutableArray* kids = [NSMutableArray array];
+    const NSRect list = [self listBounds];
+    const NSUInteger count = owner->labels.count;
+    for (NSUInteger at = 0; at < count; ++at) {
+        const NSRect row = owner->rowRect(list, (size_t)(at));
+        if (NSMaxY(row) <= NSMinY(self.bounds) || NSMinY(row) >= NSMaxY(self.bounds)) {
+            continue;
+        }
+        const TabRow& model = owner->rows[(size_t)(at)];
+        SidebarMenuTarget* t = [[[SidebarMenuTarget alloc] init] autorelease];
+        t->isLabel = model.label;
+        t->closed = model.closed;
+        t->pane = model.label ? 0 : model.pane;
+        t->bookmark = model.label ? 0 : model.bookmark;
+        t->name = model.label ? [sidebarText(model.folder) retain] : nil;
+        SidebarRowElement* el = [[[SidebarRowElement alloc] initWithSidebar:self target:t plus:NO] autorelease];
+        el.accessibilityParent = self;
+        el.accessibilityFrameInParentSpace = row;
+        el.accessibilityRole = model.label ? NSAccessibilityDisclosureTriangleRole : NSAccessibilityButtonRole;
+        NSString* label = owner->labels[at];
+        if (!model.label) {
+            NSString* sub = at < owner->folders.count ? owner->folders[at] : @"";
+            NSString* branch = at < owner->branches.count ? owner->branches[at] : @"";
+            label = [NSString stringWithFormat:@"%@%@%@", label,
+                     sub.length ? [NSString stringWithFormat:@", %@", sub] : @"",
+                     branch.length ? [NSString stringWithFormat:@", %@", branch] : @""];
+        }
+        el.accessibilityLabel = label;
+        el.accessibilityValue = model.label ? (model.collapsed ? @"collapsed" : @"expanded")
+                                            : ((NSUInteger)(owner->active) == at ? @"selected" : @"");
+        [kids addObject:el];
+    }
+    // The "+" button, when it is on screen.
+    const NSRect plus = owner->rowRect(list, (size_t)(count));
+    if (NSMaxY(plus) > NSMinY(self.bounds) && NSMinY(plus) < NSMaxY(self.bounds)) {
+        SidebarRowElement* el = [[[SidebarRowElement alloc] initWithSidebar:self target:nil plus:YES] autorelease];
+        el.accessibilityParent = self;
+        el.accessibilityFrameInParentSpace = plus;
+        el.accessibilityRole = NSAccessibilityButtonRole;
+        el.accessibilityLabel = @"New Tab";
+        [kids addObject:el];
+    }
+    return kids;
 }
 
 - (void)newTabFromMenu:(id)sender {
@@ -3027,7 +3739,7 @@ void SidebarTabsUi::tabOpened() {
         dropIndex = (NSUInteger)(row);
         return;
     }
-    const NSRect rect = owner->rowRect(self.bounds, (size_t)(row));
+    const NSRect rect = owner->rowRect([self listBounds], (size_t)(row));
     dropIndex = (NSUInteger)(point.y < NSMidY(rect) ? row : row + 1);
 }
 
@@ -3052,8 +3764,14 @@ void SidebarTabsUi::tabOpened() {
 - (void)mouseUp:(NSEvent*)event {
     (void)event;
     if (!dragging || pressRow < 0) {
+        const BOOL wasRowPress = pressRow >= 0;
         pressRow = -1;
         dragging = NO;
+        if (wasRowPress) {
+            // A completed row press dismisses the peek; the press itself
+            // (rowSelected) must not, or a drag loses its list mid-flight.
+            owner->endPeekSoon();
+        }
         return;
     }
     const size_t row = (size_t)(pressRow);
@@ -3120,9 +3838,31 @@ void SidebarTabsUi::tabOpened() {
     return YES;
 }
 
+// VoiceOver: the band is a group whose one child is the toggle button.
+- (BOOL)isAccessibilityElement {
+    return NO;
+}
+
+- (NSArray*)accessibilityChildren {
+    if (owner == nullptr) {
+        return @[];
+    }
+    SidebarToggleElement* el = [[[SidebarToggleElement alloc] initWithHeader:self] autorelease];
+    el.accessibilityParent = self;
+    el.accessibilityFrameInParentSpace = [self toggleRect];
+    el.accessibilityRole = NSAccessibilityButtonRole;
+    el.accessibilityLabel = @"Toggle Sidebar";
+    return @[el];
+}
+
 - (NSRect)toggleRect {
     const CGFloat side = 28;
     return NSMakeRect(leading, (self.bounds.size.height - side) / 2, side, side);
+}
+
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    [self addCursorRect:[self toggleRect] cursor:NSCursor.pointingHandCursor];
 }
 
 - (void)drawRect:(NSRect)dirty {

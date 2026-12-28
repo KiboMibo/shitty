@@ -14,6 +14,7 @@
 
 #include <plt/window.h>
 
+#include <std/ios/sys.h>
 #include <std/mem/obj_pool.h>
 #include <std/str/builder.h>
 
@@ -23,6 +24,12 @@ namespace {
     StringView identifierOf(Composer& composer) {
         return composer.brand != nullptr ? composer.brand->identifier() : StringView();
     }
+}
+
+void sidebarWarnNotSaved(Composer& composer, StringView action) {
+    BookmarkShelf* const shelf = composer.bookmarks;
+    sysE << StringView(u8"Warning: bookmarks change not saved (") << action << StringView(u8"): ")
+         << (shelf != nullptr && !shelf->path.empty() ? shelf->path : StringView(u8"no bookmarks file")) << endL;
 }
 
 bool sidebarRowPinnable(const TabRow& row) {
@@ -37,8 +44,12 @@ void sidebarPinRow(Composer& composer, const TabRow& row) {
     }
     if (row.bookmark != 0 && shelf->find(row.bookmark) != nullptr) {
         // Unpinned, an open bookmark's tab stays open as an ordinary tab.
-        if (unpinBookmark(*shelf, *composer.pool, identifierOf(composer), row.bookmark) && !row.closed) {
-            sessions->adoptBookmark(row.tab, 0);
+        if (unpinBookmark(*shelf, *composer.pool, identifierOf(composer), row.bookmark)) {
+            if (!row.closed) {
+                sessions->adoptBookmark(row.tab, 0);
+            }
+        } else {
+            sidebarWarnNotSaved(composer, StringView(u8"unpin"));
         }
     } else {
         Bookmark draft;
@@ -46,6 +57,8 @@ void sidebarPinRow(Composer& composer, const TabRow& row) {
         u64 id = 0;
         if (pinBookmark(*shelf, *composer.pool, identifierOf(composer), draft, id)) {
             sessions->adoptBookmark(row.tab, id);
+        } else {
+            sidebarWarnNotSaved(composer, StringView(u8"pin"));
         }
     }
     if (composer.bookmarkProbe != nullptr) {
@@ -83,8 +96,8 @@ StringView sidebarCreateFolder(Composer& composer) {
     const StringView folder = composer.pool->intern(StringView(name));
     sessions->addFolder(folder);
     // Saved, so it is there after a restart, empty or holding only tabs.
-    if (composer.bookmarks != nullptr) {
-        saveFolder(*composer.bookmarks, *composer.pool, identifierOf(composer), folder);
+    if (composer.bookmarks != nullptr && !saveFolder(*composer.bookmarks, *composer.pool, identifierOf(composer), folder)) {
+        sidebarWarnNotSaved(composer, StringView(u8"create folder"));
     }
     return folder;
 }
@@ -97,8 +110,8 @@ void sidebarRenameFolder(Composer& composer, Vector<StringView>& collapsed, Stri
     const StringView kept = composer.pool->intern(to);
     // The bookmarks naming it move in their file, the window's tabs in
     // the model; a shut folder stays shut under its new name.
-    if (composer.bookmarks != nullptr) {
-        renameFolderInFile(*composer.bookmarks, *composer.pool, identifierOf(composer), from, kept);
+    if (composer.bookmarks != nullptr && !renameFolderInFile(*composer.bookmarks, *composer.pool, identifierOf(composer), from, kept)) {
+        sidebarWarnNotSaved(composer, StringView(u8"rename folder"));
     }
     for (size_t at = 0; at < collapsed.length(); ++at) {
         if (collapsed[at] == from) {
@@ -116,8 +129,8 @@ void sidebarRenameRow(Composer& composer, const TabRow& row, StringView name) {
     BookmarkShelf* const shelf = composer.bookmarks;
     if (row.bookmark != 0 && shelf != nullptr && shelf->find(row.bookmark) != nullptr) {
         // A bookmark's name is saved: it is its title in the file.
-        if (!name.empty()) {
-            setBookmarkTitle(*shelf, *composer.pool, row.bookmark, name);
+        if (!name.empty() && !setBookmarkTitle(*shelf, *composer.pool, row.bookmark, name)) {
+            sidebarWarnNotSaved(composer, StringView(u8"rename bookmark"));
         }
         return;
     }
@@ -154,8 +167,8 @@ bool sidebarDeleteFolder(Composer& composer, Vector<StringView>& collapsed, Stri
             }
         }
     }
-    if (composer.bookmarks != nullptr) {
-        deleteFolderInFile(*composer.bookmarks, *composer.pool, identifierOf(composer), kept, closeTabs);
+    if (composer.bookmarks != nullptr && !deleteFolderInFile(*composer.bookmarks, *composer.pool, identifierOf(composer), kept, closeTabs)) {
+        sidebarWarnNotSaved(composer, StringView(u8"delete folder"));
     }
     size_t shut = 0;
     for (size_t at = 0; at < collapsed.length(); ++at) {
@@ -180,7 +193,9 @@ void sidebarDropRow(Composer& composer, const TabRow& row, StringView folder, si
     if (bookmark != nullptr) {
         // A bookmark is moved in its file; its tab, if open, follows.
         if (bookmark->folder != folder) {
-            setBookmarkFolder(*shelf, *composer.pool, identifierOf(composer), row.bookmark, folder);
+            if (!setBookmarkFolder(*shelf, *composer.pool, identifierOf(composer), row.bookmark, folder)) {
+                sidebarWarnNotSaved(composer, StringView(u8"move bookmark"));
+            }
             sessions->resort();
         }
     } else if (!row.closed) {
