@@ -1,0 +1,54 @@
+name: Linux iced CI
+
+on:
+  push:
+    branches: [linux]
+  pull_request:
+    branches: [linux]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    name: Build & Test Linux iced App
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install system toolchain & Wayland/X11/Vulkan dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            clang-20 lld-20 libc++-20-dev libc++abi-20-dev ragel python3 pkg-config \
+            libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libwayland-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libvulkan-dev
+          sudo ln -sf /usr/bin/clang-20 /usr/local/bin/cc
+          sudo ln -sf /usr/bin/clang++-20 /usr/local/bin/c++
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build libshitty_vt.a embed archive
+        env:
+          CC: clang-20
+          CXX: clang++-20
+        run: ./build a example
+
+      - name: Run Rust workspace unit & schema parity tests
+        env:
+          SHITTY_VT_LIB_DIR: ${{ github.workspace }}/.build
+        run: cargo test --manifest-path apps/linux/Cargo.toml --workspace
+
+      - name: Build release binary
+        env:
+          SHITTY_VT_LIB_DIR: ${{ github.workspace }}/.build
+        run: cargo build --manifest-path apps/linux/Cargo.toml --release --bin shitty
+
+      - name: Verify CLI version & config output
+        run: |
+          apps/linux/target/release/shitty -version | grep -q '^Shitty '
+          apps/linux/target/release/shitty -printConfig | diff -u bin/st/shitty.toml -

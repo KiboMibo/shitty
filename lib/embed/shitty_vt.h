@@ -448,6 +448,14 @@ extern "C" {
      * events. A fresh terminal is focused. */
     void shitty_vt_focus(shitty_vt*, int focused);
 
+    /* The command-line editor at a zsh prompt (vterm.h selectCommandLine /
+     * commandLineEditable / commandLineUndo). Each returns false, with
+     * nothing done, when there is no command line to edit; the chords that
+     * act on one belong to the program whenever there is not. */
+    int shitty_vt_select_command_line(shitty_vt*);
+    int shitty_vt_command_line_undo(shitty_vt*, int redo);
+    int shitty_vt_command_line_editable(const shitty_vt*);
+
     /* The text an input method is composing, before it commits. The
      * preview is drawn over the cursor row and belongs to no one else:
      * it never enters the grid, the scrollback or the replies, and the

@@ -338,6 +338,9 @@ unsafe extern "C" {
     ) -> c_int;
     pub fn shitty_vt_paste(vt: *mut shitty_vt, bytes: *const u8, len: usize);
     pub fn shitty_vt_focus(vt: *mut shitty_vt, focused: c_int);
+    pub fn shitty_vt_select_command_line(vt: *mut shitty_vt) -> c_int;
+    pub fn shitty_vt_command_line_undo(vt: *mut shitty_vt, redo: c_int) -> c_int;
+    pub fn shitty_vt_command_line_editable(vt: *const shitty_vt) -> c_int;
     pub fn shitty_vt_preedit(
         vt: *mut shitty_vt,
         text: *const u8,

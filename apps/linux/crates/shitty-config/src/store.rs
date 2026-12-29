@@ -67,13 +67,123 @@ pub struct ConfigStore {
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
-fn parse_doc(text: &str) -> io::Result<(DocumentMut, ShittyConfig)> {
-    let doc: DocumentMut = text
-        .parse()
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("TOML syntax: {e}")))?;
-    let config: ShittyConfig = toml_edit::de::from_str(text)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("config: {e}")))?;
-    Ok((doc, config))
+fn parse_doc(text: &str) -> io::Result<DocumentMut> {
+    text.parse()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("TOML syntax: {e}")))
+}
+
+fn invalid(msg: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, msg.into())
+}
+
+/// `~/` goes to the home directory, a relative path to the importing
+/// file's directory (`options.cpp:1005` resolveImportPath).
+fn resolve_import_path(value: &str, importer: &Path) -> PathBuf {
+    if let Some(rest) = value.strip_prefix("~/")
+        && let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty())
+    {
+        return Path::new(&home).join(rest);
+    }
+    let path = Path::new(value);
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    importer
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .join(path)
+}
+
+/// Later values win; tables merge key by key so an import's `[[app]]`
+/// siblings survive an override of one of their fields.
+fn overlay(base: &mut serde_json::Value, over: serde_json::Value) {
+    match (base, over) {
+        (serde_json::Value::Object(b), serde_json::Value::Object(o)) => {
+            for (k, v) in o {
+                overlay(b.entry(k).or_insert(serde_json::Value::Null), v);
+            }
+        }
+        (b, o) => *b = o,
+    }
+}
+
+/// `${NAME}` from the process environment, empty when unset. Applied to
+/// the merged value, so the saved document keeps the template literally.
+fn expand_env(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("${") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 2..];
+        match after.find('}') {
+            Some(end) => {
+                out.push_str(&std::env::var(&after[..end]).unwrap_or_default());
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push_str("${");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn substitute_env(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(s) => *s = expand_env(s),
+        serde_json::Value::Array(a) => a.iter_mut().for_each(substitute_env),
+        serde_json::Value::Object(o) => o.values_mut().for_each(substitute_env),
+        _ => {}
+    }
+}
+
+/// Only the keys the document actually holds: an absent key must not
+/// clobber an imported value with its own default.
+fn own_json(doc: &DocumentMut) -> io::Result<serde_json::Value> {
+    toml_edit::de::from_str::<serde_json::Value>(&doc.to_string())
+        .map_err(|e| invalid(format!("config: {e}")))
+}
+
+/// Everything `doc` imports, in order, without its own keys.
+fn imports_base(doc: &DocumentMut, path: &Path, depth: u32) -> io::Result<serde_json::Value> {
+    let mut base = serde_json::Value::Object(serde_json::Map::new());
+    let Some(list) = doc.get("import").and_then(Item::as_array) else {
+        return Ok(base);
+    };
+    for entry in list.iter() {
+        let text = entry
+            .as_str()
+            .ok_or_else(|| invalid("config import: expected a file name"))?;
+        let resolved = resolve_import_path(&expand_env(text), path);
+        overlay(&mut base, imported_json(&resolved, depth + 1)?);
+    }
+    Ok(base)
+}
+
+fn imported_json(path: &Path, depth: u32) -> io::Result<serde_json::Value> {
+    if depth > 8 {
+        return Err(invalid(format!(
+            "config imports nest deeper than 8 files: {}",
+            path.display()
+        )));
+    }
+    let bytes = std::fs::read(path)
+        .map_err(|_| invalid(format!("config import: cannot open {}", path.display())))?;
+    let doc = parse_doc(&String::from_utf8_lossy(&bytes))?;
+    let mut merged = imports_base(&doc, path, depth)?;
+    overlay(&mut merged, own_json(&doc)?);
+    Ok(merged)
+}
+
+/// Imports first, then the file's own keys, then `${NAME}` expansion.
+fn resolve_doc(doc: &DocumentMut, path: &Path, depth: u32) -> io::Result<ShittyConfig> {
+    let mut merged = imports_base(doc, path, depth)?;
+    overlay(&mut merged, own_json(doc)?);
+    substitute_env(&mut merged);
+    serde_json::from_value(merged).map_err(|e| invalid(format!("config: {e}")))
 }
 
 impl ConfigStore {
@@ -83,7 +193,8 @@ impl ConfigStore {
         let path = path.into();
         let (doc, config, hash) = match std::fs::read(&path) {
             Ok(bytes) => {
-                let (doc, config) = parse_doc(&String::from_utf8_lossy(&bytes))?;
+                let doc = parse_doc(&String::from_utf8_lossy(&bytes))?;
+                let config = resolve_doc(&doc, &path, 0)?;
                 (doc, config, hash_bytes(&bytes))
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -111,8 +222,24 @@ impl ConfigStore {
         let mut inner = self.inner.lock().unwrap();
         let mut doc = inner.doc.clone();
         doc[key] = Item::Value(value);
-        let text = doc.to_string();
-        match toml_edit::de::from_str::<ShittyConfig>(&text) {
+        match resolve_doc(&doc, &inner.path, 0) {
+            Ok(config) => {
+                inner.doc = doc;
+                inner.config = config;
+                Ok(())
+            }
+            Err(e) => Err(ConfigError(e.to_string())),
+        }
+    }
+
+    /// Drop an override so the key falls back to its default (or to an
+    /// imported value). Re-validates like `set`; a failure leaves the
+    /// document untouched.
+    pub fn remove(&self, key: &str) -> Result<(), ConfigError> {
+        let mut inner = self.inner.lock().unwrap();
+        let mut doc = inner.doc.clone();
+        doc.as_table_mut().remove(key);
+        match resolve_doc(&doc, &inner.path, 0) {
             Ok(config) => {
                 inner.doc = doc;
                 inner.config = config;
@@ -210,8 +337,9 @@ fn reload_inner(inner: &mut Inner) -> bool {
         return false;
     }
     let text = String::from_utf8_lossy(&bytes);
-    match parse_doc(&text) {
-        Ok((doc, config)) => {
+    let Ok(doc) = parse_doc(&text) else { return false };
+    match resolve_doc(&doc, &inner.path, 0) {
+        Ok(config) => {
             inner.doc = doc;
             inner.config = config;
             inner.hash = hash;
@@ -268,6 +396,98 @@ mod tests {
         let store = ConfigStore::load(&path).unwrap();
         assert!(store.set("bogus", Value::from(1)).is_err());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn import_chain_override_order() {
+        let dir = temp_path("imports").parent().unwrap().to_path_buf();
+        std::fs::write(dir.join("base.toml"), "fontsize = 10\nborder = 3\n").unwrap();
+        std::fs::write(dir.join("mid.toml"), "import = [\"base.toml\"]\nfontsize = 20\n").unwrap();
+        let main = dir.join("shitty.toml");
+        std::fs::write(&main, "import = [\"mid.toml\"]\nfontsize = 30\n").unwrap();
+        let store = ConfigStore::load(&main).unwrap();
+        // Own key beats the import; an absent own key keeps the imported one.
+        assert_eq!(store.config().fontsize, 30);
+        assert_eq!(store.config().border, 3);
+        std::fs::write(&main, "import = [\"mid.toml\"]\n").unwrap();
+        assert!(store.reload());
+        assert_eq!(store.config().fontsize, 20);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn import_depth_cap_and_missing_file() {
+        let dir = temp_path("depth").parent().unwrap().to_path_buf();
+        for i in 0..10 {
+            let body = if i == 9 {
+                "fontsize = 14\n".to_string()
+            } else {
+                format!("import = [\"f{}.toml\"]\n", i + 1)
+            };
+            std::fs::write(dir.join(format!("f{i}.toml")), body).unwrap();
+        }
+        let err = ConfigStore::load(dir.join("f0.toml")).err().unwrap().to_string();
+        assert!(err.contains("nest deeper than 8 files"), "{err}");
+        let main = dir.join("shitty.toml");
+        std::fs::write(&main, "import = [\"nope.toml\"]\n").unwrap();
+        let err = ConfigStore::load(&main).err().unwrap().to_string();
+        assert!(err.contains("config import: cannot open"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn env_substitution_and_literal_save() {
+        let dir = temp_path("env").parent().unwrap().to_path_buf();
+        // SAFETY: a name no other test reads; set before the store loads.
+        unsafe { std::env::set_var("SHITTY_STORE_TEST_TITLE", "from-env") };
+        let main = dir.join("shitty.toml");
+        std::fs::write(&main, "title = \"${SHITTY_STORE_TEST_TITLE}\"\n").unwrap();
+        let store = ConfigStore::load(&main).unwrap();
+        assert_eq!(store.config().title.as_deref(), Some("from-env"));
+        store.save().unwrap();
+        // The template survives on disk; only the resolved value is expanded.
+        assert_eq!(
+            std::fs::read_to_string(&main).unwrap(),
+            "title = \"${SHITTY_STORE_TEST_TITLE}\"\n"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn save_keeps_comments_and_import_writes_only_own_keys() {
+        let dir = temp_path("ownkeys").parent().unwrap().to_path_buf();
+        std::fs::write(dir.join("base.toml"), "fontsize = 10\n").unwrap();
+        let main = dir.join("shitty.toml");
+        std::fs::write(&main, "# keep me\nimport = [\"base.toml\"]\nborder = 2\n").unwrap();
+        let store = ConfigStore::load(&main).unwrap();
+        store.set("border", Value::from(5)).unwrap();
+        store.save().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&main).unwrap(),
+            "# keep me\nimport = [\"base.toml\"]\nborder = 5\n"
+        );
+        // The imported file is untouched, and its value still resolves.
+        assert_eq!(std::fs::read_to_string(dir.join("base.toml")).unwrap(), "fontsize = 10\n");
+        assert_eq!(store.config().fontsize, 10);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn remove_falls_back_to_default_then_import() {
+        let dir = temp_path("remove").parent().unwrap().to_path_buf();
+        std::fs::write(dir.join("base.toml"), "fontsize = 10\n").unwrap();
+        let main = dir.join("shitty.toml");
+        std::fs::write(&main, "import = [\"base.toml\"]\nfontsize = 22\n").unwrap();
+        let store = ConfigStore::load(&main).unwrap();
+        assert_eq!(store.config().fontsize, 22);
+        store.remove("fontsize").unwrap();
+        // The import still supplies a value, so removal is not the default.
+        assert_eq!(store.config().fontsize, 10);
+        store.remove("import").unwrap();
+        assert_eq!(store.config().fontsize, ShittyConfig::default().fontsize);
+        store.save().unwrap();
+        assert_eq!(std::fs::read_to_string(&main).unwrap(), "");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

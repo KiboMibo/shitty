@@ -366,6 +366,23 @@ impl VtCore {
         unsafe { ffi::shitty_vt_focus(self.vt(), focused as i32) }
     }
 
+    /// Select the command line at a zsh prompt. False when there is none.
+    pub fn select_command_line(&self) -> bool {
+        unsafe { ffi::shitty_vt_select_command_line(self.vt()) != 0 }
+    }
+
+    /// Undo (or redo) an edit of the command line through zsh's own undo.
+    /// False when there is no line to edit.
+    pub fn command_line_undo(&self, redo: bool) -> bool {
+        unsafe { ffi::shitty_vt_command_line_undo(self.vt(), redo as i32) != 0 }
+    }
+
+    /// Whether a command line is editable now: the chords that act on one
+    /// are the program's whenever there is not.
+    pub fn command_line_editable(&self) -> bool {
+        unsafe { ffi::shitty_vt_command_line_editable(self.vt()) != 0 }
+    }
+
     pub fn preedit(&self, text: &str, cursor_begin: i32, cursor_end: i32) {
         unsafe {
             ffi::shitty_vt_preedit(self.vt(), text.as_ptr(), text.len(), cursor_begin, cursor_end)

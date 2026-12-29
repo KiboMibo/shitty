@@ -126,3 +126,17 @@ fn row_generation_caching() {
     assert_eq!(third.rows_data[1].generation, first.rows_data[1].generation);
     assert!(row_text(&third, 0).starts_with("helloX"));
 }
+
+#[test]
+fn prompt_editor_absent_without_a_line() {
+    let vt = VtCore::new(80, 24, 100);
+    // A fresh core has no zsh command line: every entry point declines
+    // without touching the grid or crashing.
+    assert!(!vt.command_line_editable());
+    assert!(!vt.select_command_line());
+    assert!(!vt.command_line_undo(false));
+    assert!(!vt.command_line_undo(true));
+    vt.feed(b"hello");
+    assert!(!vt.command_line_editable());
+    assert!(!vt.select_command_line());
+}

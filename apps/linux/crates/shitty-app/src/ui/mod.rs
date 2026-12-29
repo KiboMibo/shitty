@@ -1,0 +1,12 @@
+//! User-interface modules.
+pub mod color_picker;
+pub mod font_picker;
+pub mod icons;
+pub mod menu;
+pub mod modal;
+pub mod palette;
+pub mod quick;
+pub mod settings;
+pub mod sidebar;
+pub mod snippets;
+pub mod tab_bar;

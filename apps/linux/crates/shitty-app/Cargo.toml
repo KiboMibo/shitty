@@ -1,0 +1,32 @@
+[package]
+name = "shitty-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "shitty"
+path = "src/main.rs"
+
+[dependencies]
+shitty-vt.workspace = true
+shitty-config.workspace = true
+shitty-term-gpu.workspace = true
+iced = { workspace = true, features = ["tokio", "svg", "linux-theme-detection"] }
+serde.workspace = true
+serde_json.workspace = true
+toml_edit.workspace = true
+tokio.workspace = true
+libc.workspace = true
+fontdb.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+iced_layershell.workspace = true
+ashpd.workspace = true
+accesskit.workspace = true
+accesskit_unix.workspace = true
+wayland-client.workspace = true
+
+[lib]
+name = "shitty_app"
+path = "src/lib.rs"
