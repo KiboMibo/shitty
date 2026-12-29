@@ -14,6 +14,7 @@
 #include "drop_target.h"
 #include "pane_layout.h"
 #include "sidebar_actions.h"
+#include "palette_session.h"
 
 #include <lib/vterm/fatal.h>
 #include <lib/vterm/vterm.h>
@@ -232,6 +233,11 @@ namespace {
             listener->onListen();
         }
     }
+
+    // The palette's redraw callback, inert for a session test.
+    struct Host final: PaletteHost {
+        void paletteChanged() override {}
+    };
 
     struct Harness {
         // saveLines is a constructor argument because the first session
@@ -1717,6 +1723,107 @@ STD_TEST_SUITE(SessionSet) {
         STD_INSIST(!closing.fired);
         STD_INSIST(harness.sessions->count() == 1);
         STD_INSIST(harness.sessions->tabBookmark(0) == 41);
+        harness.composer.bookmarks = nullptr;
+    }
+
+    // A snippet runs at the shell's prompt (Enter), pastes without
+    // submitting (Shift+Enter), and falls back to a new tab when a
+    // program is in front - the road the palette's apps take.
+    STD_TEST(SnippetPickRunsAtThePromptAndPastesWithShift) {
+        Harness harness;
+        CommandSnippet snippet;
+        snippet.name = StringView(u8"k9s-dev");
+        snippet.command = StringView(u8"k9s -n dev");
+        harness.options.snippets.pushBack(snippet);
+        StubHandle* const handle = harness.pty.handles[0];
+        // Premise: the shell itself is in front, so the pane waits at its
+        // prompt (as APinnedTabIsDraftedFromItsProcesses stands it up).
+        handle->pid = getpid();
+        handle->foreground = getpid();
+        Host host;
+        PaletteSession session(harness.composer, host);
+        session.open();
+        session.field.begin(StringView(u8"k9s-dev"));
+        session.textChanged();
+        const PaletteItem* const picked = session.item(session.selected());
+        STD_INSIST(picked != nullptr && picked->kind == PaletteKind::Snippet);
+        handle->written.reset();
+        STD_INSIST(session.pick(PaletteTarget::NewTab));
+        STD_INSIST(StringView(handle->written) == StringView(u8"k9s -n dev\r"));
+        // Shift+Enter pastes the same command without submitting.
+        session.open();
+        session.field.begin(StringView(u8"k9s-dev"));
+        session.textChanged();
+        STD_INSIST(session.item(session.selected())->kind == PaletteKind::Snippet);
+        handle->written.reset();
+        STD_INSIST(session.pick(PaletteTarget::Paste));
+        STD_INSIST(StringView(handle->written) == StringView(u8"k9s -n dev"));
+        // A program in front: the command runs in a new tab instead, and
+        // the original pane is told nothing.
+        handle->foreground = getppid();
+        session.open();
+        session.field.begin(StringView(u8"k9s-dev"));
+        session.textChanged();
+        STD_INSIST(session.item(session.selected())->kind == PaletteKind::Snippet);
+        handle->written.reset();
+        STD_INSIST(session.pick(PaletteTarget::NewTab));
+        STD_INSIST(harness.pty.handles.length() == 2);
+        STD_INSIST(handle->written.used() == 0);
+    }
+
+    // An exited pane refuses both roads: pick is false (the palette stays
+    // open), nothing is written and no tab is spawned.
+    STD_TEST(SnippetPickRefusesAnExitedPane) {
+        Harness harness;
+        const LaunchCommand shell = stubShell();
+        harness.composer.shellLaunch = &shell;
+        BookmarkShelf shelf;
+        shelf.items.pushBack(Bookmark{41, StringView(u8"prod"), StringView(u8"ssh prod"), StringView(u8"/tmp")});
+        harness.composer.bookmarks = &shelf;
+        CommandSnippet snippet;
+        snippet.name = StringView(u8"k9s-dev");
+        snippet.command = StringView(u8"k9s -n dev");
+        harness.options.snippets.pushBack(snippet);
+        harness.sessions->openBookmark(shelf.items[0]);
+        STD_INSIST(harness.pty.handles.length() == 2);
+        StubHandle* const handle = harness.pty.handles[1];
+        const u64 pane = harness.sessions->focusedPane(harness.sessions->activeIndex());
+        auto flush = [&]() {
+            for (IntrusiveNode* node = harness.composer.inputHandlers.mutFront(); node != harness.composer.inputHandlers.mutEnd(); node = node->next) {
+                static_cast<InputHandler*>(node)->flush();
+            }
+        };
+        // Premise: a key reaches the child while it lives.
+        harness.keyPress(plt::InputKey::Tab);
+        flush();
+        const size_t heard = handle->written.used();
+        STD_INSIST(heard != 0);
+        handle->reportEof();
+        auto* const poller = static_cast<plt::PollerLoop*>(harness.composer.platform->poller());
+        Timeout timeout;
+        poller->timeout(testTimeoutUs, timeout);
+        while (!harness.sessions->paneExited(pane) && !timeout.fired) {
+            poller->dispatchTimers();
+            if (!harness.sessions->paneExited(pane) && !timeout.fired) {
+                poller->wait(poller->nextDeadline());
+            }
+        }
+        poller->cancel(timeout);
+        STD_INSIST(!timeout.fired);
+        // Premise: the active pane is the exited one, and the palette's
+        // picked row is the snippet.
+        STD_INSIST(harness.sessions->paneExited(pane));
+        Host host;
+        PaletteSession session(harness.composer, host);
+        session.open();
+        session.field.begin(StringView(u8"k9s-dev"));
+        session.textChanged();
+        const PaletteItem* const picked = session.item(session.selected());
+        STD_INSIST(picked != nullptr && picked->kind == PaletteKind::Snippet);
+        STD_INSIST(!session.pick(PaletteTarget::NewTab));
+        STD_INSIST(!session.pick(PaletteTarget::Paste));
+        STD_INSIST(harness.pty.handles.length() == 2);
+        STD_INSIST(handle->written.used() == heard);
         harness.composer.bookmarks = nullptr;
     }
 

@@ -144,10 +144,7 @@ namespace {
         // while -sidebarTabs is on: binding the chord where nothing can
         // act on it would only take a keystroke away for no gain.
         {InputActions::ToggleSidebar, {.key = InputKey::Printable, .modifiers = InputSuper, .baseCodepoint = 'b', .sidebarTabs = true}},
-        // Like cmd+b/cmd+d, this reserves a kitty keyboard protocol chord.
-        {InputActions::QuickAccess, {InputKey::Printable, InputSuper, 'k'}},
-        {InputActions::CommandPalette, {.key = InputKey::Printable, .modifiers = InputSuper | InputShift, .baseCodepoint = 'k'}},
-        {InputActions::CommandPalette, {.key = InputKey::Printable, .modifiers = InputSuper | InputShift, .baseCodepoint = 'K'}},
+        {InputActions::CommandPalette, {.key = InputKey::Printable, .modifiers = InputSuper, .baseCodepoint = 'k'}},
         // The -naturalEditing preset: the natural-text-editing chords of
         // Terminal.app, Ghostty's defaults and iTerm2's Natural Text
         // Editing preset. Not bound by default - the Command arrows stay
