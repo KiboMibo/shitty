@@ -21,11 +21,7 @@ libc.workspace = true
 fontdb.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-iced_layershell.workspace = true
 ashpd.workspace = true
-accesskit.workspace = true
-accesskit_unix.workspace = true
-wayland-client.workspace = true
 
 [lib]
 name = "shitty_app"

@@ -48,13 +48,17 @@ pub fn subscription(app: &App) -> Subscription<Message> {
             let Ok(portal) = GlobalShortcuts::new().await else {
                 return;
             };
-            let Ok(session) = portal.create_session().await else {
+            let Ok(session) = portal.create_session(Default::default()).await else {
                 return;
             };
             let shortcut =
                 NewShortcut::new("toggle-quick", "Toggle Shitty quick terminal")
                     .preferred_trigger(Some(hotkey.as_str()));
-            if portal.bind_shortcuts(&session, &[shortcut], None).await.is_err() {
+            if portal
+                .bind_shortcuts(&session, &[shortcut], None, Default::default())
+                .await
+                .is_err()
+            {
                 return;
             }
             if let Ok(mut activated) = portal.receive_activated().await {

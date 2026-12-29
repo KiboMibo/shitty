@@ -26,11 +26,7 @@ notify = "8"
 tokio = { version = "1", features = ["rt", "net", "time", "process", "sync", "io-util"] }
 glob = "0.3"
 iced = { version = "0.14", default-features = false, features = ["wgpu", "x11", "wayland"] }
-iced_layershell = "0.19"
 ashpd = { version = "0.14", features = ["global_shortcuts", "settings"] }
-accesskit = "0.25"
-accesskit_unix = "0.24"
-wayland-client = "0.31"
 fontdb = "0.23"
 swash = "0.2"
 bytemuck = { version = "1", features = ["derive"] }
