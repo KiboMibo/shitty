@@ -9,12 +9,9 @@
 #include "brand.h"
 
 #if defined(__APPLE__)
-#include "settings_store.h"
 #include "toml.h"
 
-#include <lib/vterm/fatal.h>
 #include <std/alg/defer.h>
-#include <std/sym/s_map.h>
 #endif
 
 #include <std/sys/fd.h>
@@ -76,33 +73,6 @@ namespace {
         STD_INSIST(opts->configPath == StringView(path));
         return *opts;
     }
-
-    struct SettingsFields {
-        ObjPool::Ref pool = ObjPool::fromMemory();
-        Vector<SettingInfo> infos;
-        SymbolMap<const SettingInfo*> fields{pool.mutPtr()};
-
-        SettingsFields() {
-            collectSettings(infos);
-            for (const auto& info : infos) {
-                if (info.help.empty() || fields.find(info.key)) {
-                    raiseError(StringView(u8"Missing help or duplicate setting: "), info.key);
-                }
-                fields.insert(info.key, &info);
-            }
-        }
-
-        SettingValue check(const Options& opts, StringView key, SettingKind kind, StringView expected, StringView choices = {}) const {
-            const auto* info = fields.find(key);
-            STD_INSIST(info != nullptr);
-            StringBuilder out;
-            const auto value = settingValue(opts, **info, out);
-            if (value.kind != kind || value.choices != choices || StringView(out) != expected) {
-                raiseError(key, StringView(u8": unexpected control or value, expected '"), expected, StringView(u8"', got '"), StringView(out), StringView(u8"'"));
-            }
-            return value;
-        }
-    };
 
     struct AssignmentSink final: TomlSink {
         size_t errorLine = 0;
@@ -246,140 +216,6 @@ STD_TEST_SUITE(Options) {
     }
 
 #if defined(__APPLE__)
-    STD_TEST(EveryPublicSettingHasOneEditableRowInItsSection) {
-        SettingsFields model;
-        const Options& opts = optionsFromToml(*model.pool, u8"");
-        StringBuilder out;
-        size_t row = 0;
-        const auto section = [&](StringView name, StringView expected) {
-            StringBuilder keys;
-            while (row < settingRowCount && settingRows[row].section == name) {
-                const auto key = settingRows[row++].key;
-                const auto* info = model.fields.find(key);
-                if (!info) {
-                    raiseError(StringView(u8"Missing setting or repeated row: "), key);
-                }
-                const auto kind = settingValue(opts, **info, out).kind;
-                if (kind == SettingKind::Unavailable || (*info)->flag != (kind == SettingKind::Flag)) {
-                    raiseError(StringView(u8"Wrong control for "), key);
-                }
-                model.fields.erase(key);
-                if (!keys.empty()) {
-                    keys << StringView(u8" ");
-                }
-                keys << key;
-            }
-            if (StringView(keys) != expected) {
-                raiseError(name, StringView(u8" has unexpected rows: "), StringView(keys));
-            }
-        };
-        section(u8"Appearance", u8"colorScheme font fontsize optical soft boldColors backgroundOpacity sidebarOpacity backgroundBlur syncColors sidebarColor bg fg cr rv showWraps unicodeWidths");
-        section(u8"Window & Tabs", u8"tabs tabBar panes layeredWindow autoHideChrome transparentTitlebar no-decorations border geometry title titleFallback "
-                                 u8"maximized fullscreen sidebarWidth sidebarTabTint sidebarTabColor sidebarTabOpacity panelGap panelRadius paneDividerWidth paneDividerColor");
-        section(u8"Behavior", u8"shell directory login shellIntegration promptEditor naturalEditing altScroll autoCopy altSendsEscape modifyOtherKeys kittyCtrlBaseLayout saveLines "
-                             u8"remap snippet uriScheme allowOsc52Read allowWindowOps osc52Select verbose bookmarksFile cloneDirectory teleportLogin dump");
-        section(u8"Quick Terminal", u8"quick quickHotkey quickGeometry quickCornerRadius quickRememberFrame quickFullscreenHotkey quickCompanion");
-        section(u8"Palette", u8"color0 color1 color2 color3 color4 color5 color6 color7 color8 color9 color10 color11 color12 color13 color14 color15");
-        STD_INSIST(row == settingRowCount);
-        if (const auto* extra = model.fields.any()) {
-            raiseError(StringView(u8"Unexpected public setting: "), (*extra)->key);
-        }
-        STD_INSIST(settingValue(opts, {u8"color16", {}, false}, out).kind == SettingKind::Unavailable);
-    }
-
-    STD_TEST(SyncColorsDerivesReadableUpperGlassAndTextFromLowerGlass) {
-        SettingsFields model;
-        // Dark lower glass: upper glass stays dark, text is light and readable.
-        const auto& darkOpts = optionsFromToml(*model.pool, u8"syncColors = true\nsidebarColor = '#1e2430'\n");
-        STD_INSIST(darkOpts.syncColors);
-        STD_INSIST(darkOpts.vt.bg.red < darkOpts.sidebarColor.red);
-        STD_INSIST(darkOpts.vt.fg.red > 200 && darkOpts.vt.fg.green > 200 && darkOpts.vt.fg.blue > 200);
-
-        // Light lower glass: upper glass stays light, text is dark and readable.
-        const auto& lightOpts = optionsFromToml(*model.pool, u8"syncColors = true\nsidebarColor = '#e8edf5'\n");
-        STD_INSIST(lightOpts.syncColors);
-        STD_INSIST(lightOpts.vt.bg.red >= lightOpts.sidebarColor.red);
-        STD_INSIST(lightOpts.vt.fg.red < 60 && lightOpts.vt.fg.green < 60 && lightOpts.vt.fg.blue < 60);
-
-        // Saturated mid-tone lower glass (#00ad00): upper glass deepens and text is bright readable white.
-        const auto& vividOpts = optionsFromToml(*model.pool, u8"syncColors = true\nsidebarColor = '#00ad00'\n");
-        STD_INSIST(vividOpts.syncColors);
-        STD_INSIST(vividOpts.vt.bg.green < vividOpts.sidebarColor.green);
-        STD_INSIST(vividOpts.vt.fg.red > 220 && vividOpts.vt.fg.green > 220 && vividOpts.vt.fg.blue > 220);
-    }
-
-    STD_TEST(SettingsShowConfiguredValuesBeforeRuntimeOverrides) {
-        SettingsFields model;
-        const auto& opts = optionsFromToml(*model.pool,
-            u8"tabs = false\ntabBar = 'sidebar'\nlogin = false\nunicodeWidths = 0\n"
-            u8"colorScheme = 'Classic'\ncolor1 = '#0ACDEF'\ncolor10 = '#234'\ncolor15 = 'ba0123'\n"
-            u8"rv = true\nbg = '#123456'\nfg = '#abcdef'\ncr = '#F06'\nsidebarColor = '#234567'\n"
-            u8"backgroundBlur = true\ntitleFallback = 'none'\nosc52Select = 'clipboard'\n"
-            u8"allowOsc52Read = true\naltSendsEscape = false\nno-decorations = true\n"
-            u8"title = 'Notes #1'\ngeometry = '124x39'\nquickGeometry = '82%x560+17+9%'\n"
-            u8"font = ['Mono', 'Fallback 2']\nremap = ['ctrl+b=ctrl+d', 'ctrl+h=left']\nuriScheme = ['ssh', 'Git']\n", true);
-        STD_INSIST(!opts.sidebarTabs && opts.vt.bg.red == 0xab && opts.vt.fg.red == 0x12);
-        model.check(opts, u8"tabs", SettingKind::Flag, u8"false");
-        model.check(opts, u8"login", SettingKind::Flag, u8"false");
-        model.check(opts, u8"rv", SettingKind::Flag, u8"true");
-        model.check(opts, u8"allowOsc52Read", SettingKind::Flag, u8"true");
-        model.check(opts, u8"altSendsEscape", SettingKind::Flag, u8"false");
-        model.check(opts, u8"no-decorations", SettingKind::Flag, u8"true");
-        model.check(opts, u8"unicodeWidths", SettingKind::Integer, u8"0");
-        model.check(opts, u8"tabBar", SettingKind::Choice, u8"sidebar", u8"top,sidebar");
-        model.check(opts, u8"backgroundBlur", SettingKind::Choice, u8"blur", u8"off,blur,glass");
-        model.check(opts, u8"titleFallback", SettingKind::Choice, u8"none", u8"process,none");
-        model.check(opts, u8"osc52Select", SettingKind::Choice, u8"clipboard", u8"primary,clipboard");
-        model.check(opts, u8"colorScheme", SettingKind::Choice, u8"classic");
-        model.check(opts, u8"bg", SettingKind::Color, u8"#123456");
-        model.check(opts, u8"fg", SettingKind::Color, u8"#abcdef");
-        model.check(opts, u8"cr", SettingKind::Color, u8"#ff0066");
-        model.check(opts, u8"color1", SettingKind::Color, u8"#0acdef");
-        model.check(opts, u8"color10", SettingKind::Color, u8"#223344");
-        model.check(opts, u8"color15", SettingKind::Color, u8"#ba0123");
-        model.check(opts, u8"sidebarColor", SettingKind::Color, u8"#234567");
-        model.check(opts, u8"sidebarTabColor", SettingKind::Color, u8"");
-        model.check(opts, u8"title", SettingKind::Text, u8"Notes #1");
-        model.check(opts, u8"geometry", SettingKind::Text, u8"124x39");
-        model.check(opts, u8"quickGeometry", SettingKind::Text, u8"82%x560+17+9%");
-        model.check(opts, u8"font", SettingKind::List, u8"Mono\nFallback 2");
-        model.check(opts, u8"remap", SettingKind::List, u8"ctrl+b=ctrl+d\nctrl+h=left");
-        model.check(opts, u8"uriScheme", SettingKind::List, u8"ssh\nGit");
-    }
-
-    STD_TEST(IntegerSettingsExposeBothLimitsAndTheirOwnDecimalValues) {
-        SettingsFields model;
-        const struct {
-            StringView key;
-            int values[3]; // Minimum, distinct interior value, maximum.
-        } limits[] = {
-            {u8"border", {0, 3, 3000}}, {u8"paneDividerWidth", {0, 4, 3000}},
-            {u8"sidebarWidth", {1, 245, 3000}}, {u8"fontsize", {1, 19, 255}},
-            {u8"soft", {-1, 7, 100}}, {u8"backgroundOpacity", {0, 80, 100}},
-            {u8"sidebarTabTint", {0, 61, 100}}, {u8"sidebarOpacity", {0, 48, 100}},
-            {u8"sidebarTabOpacity", {0, 23, 100}}, {u8"panelGap", {0, 9, 100}},
-            {u8"panelRadius", {0, 14, 100}}, {u8"quickCornerRadius", {0, 37, 1000}},
-            {u8"saveLines", {0, 3210, 50000}}, {u8"unicodeWidths", {0, 15, 99}},
-            {u8"modifyOtherKeys", {0, 1, 2}},
-        };
-        for (size_t column = 0; column < 3; ++column) {
-            StringBuilder text;
-            text << StringView(u8"backgroundBlur = 'off'\n");
-            for (const auto& field : limits) {
-                text << field.key << StringView(u8" = ") << field.values[column] << endL;
-            }
-            const auto& opts = optionsFromToml(*model.pool, text);
-            for (const auto& field : limits) {
-                StringBuilder expected;
-                expected << field.values[column];
-                const auto value = model.check(opts, field.key, SettingKind::Integer, expected);
-                if (value.min != field.values[0] || value.max != field.values[2]) {
-                    raiseError(StringView(u8"Incorrect limits for "), field.key);
-                }
-            }
-        }
-    }
-
     STD_TEST(ModifyOtherKeysStillClampsInTheOptionsParser) {
         auto pool = ObjPool::fromMemory();
         STD_INSIST(optionsFromToml(*pool, u8"modifyOtherKeys = -1").vt.modifyOtherKeys == 0);

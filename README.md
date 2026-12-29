@@ -1,4 +1,4 @@
-# Shitty / Pretty
+# Shitty
 
 [![CI](https://github.com/KiboMibo/shitty/actions/workflows/ci.yml/badge.svg)](https://github.com/KiboMibo/shitty/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/KiboMibo/shitty)](https://github.com/KiboMibo/shitty/releases/latest)
@@ -13,134 +13,40 @@ Shitty is built for low latency, fast startup, and predictable resource use.
 It keeps terminal state on the CPU and renders cells with native compute
 backends: Vulkan on Linux and Metal on macOS.
 
-The same terminal is built with two user-facing brands. `st` is Shitty;
-`pt` is Pretty, for people who prefer a polite name. They share all terminal
-code and differ only in their name, application identity, config and public
-environment names, help/version text, desktop entry, and icon.
+The terminal ships as `st`. This branch carries the terminal core, the `st`
+CLI and the `libshitty_vt` embedding library; the native macOS workspace UI
+is preserved on the `macos` branch, and the Linux GUI is built on the `linux`
+branch.
 
 ## This fork
 
 This is [KiboMibo/shitty](https://github.com/KiboMibo/shitty), a fork of
-[pg83/shitty](https://github.com/pg83/shitty) that keeps its terminal core
-and grows the window around it into a workspace on macOS: a glass window of
-two layers, tabs in a sidebar with bookmarks and folders, split panes, and a
-command line you can edit with the mouse.
+[pg83/shitty](https://github.com/pg83/shitty). This branch carries the
+terminal core, the `st` CLI and the `libshitty_vt` embedding library.
 
-![The window: bookmarks, a folder, a split tab and the editable command line](docs/screenshots/main.png)
+What master ships:
 
-![The tab list put away, and brought out again at the window's edge](docs/screenshots/edge.png)
+- The terminal core, parser, renderers and protocols, merged from upstream.
+- Terminal-level options: bookmarks, panes, shell integration, colour
+  schemes, the quick-frame store.
+- The `st` CLI.
+- The `libshitty_vt.a`/`.so` embedding facade (`lib/embed`).
 
-*Illustrations drawn after the design boards the interface was chosen on
-([source](docs/screenshots/src/mockup.html)), not captures of the running
-program: the real window follows your colour scheme and your desktop.*
-
-What the fork adds, each described in full further down:
-
-- **A two-layer glass window.** The terminal is a rounded panel with a
-  shadow and a title bar of its own, laid over the window's surface; under
-  `-backgroundBlur glass` both layers are macOS Liquid Glass. The window's
-  buttons live on the surface above the tab list.
-- **Tabs in a sidebar.** Each row names what is running, the shell's working
-  directory and the git branch. `Cmd+B` puts the list away and the terminal
-  takes the whole window; the pointer at the left edge brings it back out.
-- **Split panes.** `Cmd+D` / `Cmd+Shift+D` split, `Ctrl+Shift+H/J/K/L` and
-  `Cmd+Option+arrows` move between panes, the seam drags. A split tab shows
-  in the sidebar as a group, one row per pane, with a small map of the split.
-- **Bookmarks.** Saved tabs with a command and a directory - ssh hosts
-  first - in `bookmarks.toml`, pinned from the sidebar or written by hand.
-  A dropped connection keeps its tab and reconnects on `Enter`; a host that
-  does not answer is marked unreachable.
-- **Folders.** Tabs and bookmarks grouped under a label: made, renamed,
-  given an icon and deleted from the context menu, filled by drag and drop,
-  shut with a click.
-- **An editable command line.** At a zsh prompt the command is a text
-  field: click to put the cursor, select with the mouse, type over the
-  selection, `Cmd+A`, `Cmd+Z`. zsh keeps the line - completion, history and
-  plugins work as before.
-- **Two terminals on Linux.** `st` is the bare one for tiling compositors:
-  one shell to a window, no title bar, tabs or panes, every chord left to the
-  program inside. `pt` draws the window above around the terminal on Wayland,
-  with the sidebar's folders, bookmarks, menus and drag and drop
-  ([On Linux](#on-linux)).
-- **A quick-terminal window** on a global hotkey, auto-hiding chrome,
-  window and background opacity with blur, and `-printConfig` to write out a
-  config with every default.
-
-### Compared with upstream
-
-| | [pg83/shitty](https://github.com/pg83/shitty) | this fork |
-|---|---|---|
-| Terminal core, parser, renderers, protocols | ✓ | the same, merged from upstream |
-| Tabs | a strip in the title bar | a sidebar list by default (`-tabBar top` for the strip), rows with process, directory and branch |
-| Window | one surface | two layers: a terminal panel over the window's surface (`+layeredWindow` for one) |
-| Transparency | opaque | `-backgroundOpacity`, `-backgroundBlur off\|blur\|glass`, Liquid Glass on macOS 26 and 27 |
-| Split panes | - | `-panes`, on by default |
-| Bookmarks and folders | - | `bookmarks.toml`, pin/unpin, reconnect, host probe, folders |
-| Command-line editing | - | zsh, through an integration loaded by the terminal |
-| Quick-terminal window | - | `-quick`, on a global hotkey |
-| Defaults | minimal | the options above on; `st -printConfig` prints them all |
-| macOS app | bare binaries | bare binaries, and `Shitty.app` as a Homebrew cask |
-| Homebrew | `pg83/tap` | [`KiboMibo/tap`](https://github.com/KiboMibo/homebrew-tap) |
-
-Every addition is an option away from upstream's behaviour: `+panes`,
-`-tabBar top`, `+layeredWindow`, `+promptEditor`, `+shellIntegration`,
-`+autoHideChrome`, `-backgroundBlur off`. Upstream's later changes are merged
-in from time to time.
+The native macOS workspace UI is preserved on the `macos` branch; the Linux
+GUI is built on the `linux` branch. Upstream's later changes are merged in
+from time to time.
 
 ## On Linux
 
-Linux gets two terminals from the same code, told apart only by their
-defaults.
+`st` takes the options-table defaults on every platform. The workspace GUI —
+the sidebar, folders, bookmarks UI and client-side chrome — is built on the
+`linux` branch. On this branch the panes and bookmarks options parse and the
+core honors them, but no tab-list or client-side chrome is drawn.
 
-**`st`, without decorations**: one shell to a window, no title bar, no tabs,
-no list and no panes - for a tiling compositor that places the windows and
-hands that stay on the keyboard. Every chord a tab or a split would take
-(`Ctrl+Shift+T`, `Ctrl+Shift+[`/`]`, `Ctrl+Shift+H`/`J`/`K`/`L`, `Ctrl+Shift+B`)
-reaches the program inside. The prompt editor, colour schemes and translucency
-are all there.
+![st in sway](docs/screenshots/linux-st.png)
 
-![Two st windows side by side in sway: no title bar, no tab list, the terminal edge to edge](docs/screenshots/linux-st.png)
-
-**`pt`, with decorations**: the Mac's window, drawn by the program itself on
-Wayland - the window's buttons over a tab list, the terminal as a rounded panel
-with a title bar of its own. The list holds the same things as on the Mac:
-
-- tabs with the running program, the directory and the git branch;
-  `Ctrl+Shift+T` opens one, `Ctrl+Shift+[`/`]` go between them, `Ctrl+Shift+W`
-  closes one;
-- bookmarks from `bookmarks.toml` with their status (open, not open, exited,
-  host unreachable), and folders, shut and opened with a click on the header;
-- a menu on the right button: on a tab, Move to Folder (with New Folder…),
-  Remove from Folder, Rename Tab…, Pin Tab / Unpin Tab / Remove Bookmark, Close
-  Tab; on a folder, Show/Hide Contents, Rename Folder…, Delete Folder and Delete
-  Folder and Close Tabs; on the empty list, New Tab and New Folder. `↑`/`↓` and
-  `Enter` pick from it, `Esc` or a click elsewhere closes it;
-- names typed in place: Rename and New Folder turn the row into a text field
-  with the old name selected - `Enter` keeps the new one, `Esc` puts the old one
-  back, a click elsewhere keeps it. A double click on a folder's header renames
-  it too;
-- drag and drop: a row dragged onto a folder's header goes into it, between
-  rows it goes there, with a line where it will land;
-- a folder made here is saved in `bookmarks.toml` as a `[[folder]]` table, so
-  it is there after a restart even with nothing in it - its tabs, being
-  processes, are not.
-
-`Ctrl+Shift+B` puts the list away and the terminal takes the window; the
-pointer at the left edge brings it back over the terminal.
-
-![pt in sway: a Projects folder with an open bookmark, a Work folder with a tab, a loose tab, and git log in the terminal](docs/screenshots/linux-pt.png)
-
-![The menu on a tab in pt: Move to Folder, Rename Tab…, Pin Tab, Close Tab, New Folder](docs/screenshots/linux-pt-menu.png)
-
-*Captures of the running programs in a headless sway on a software Vulkan
+*Capture of the running program in a headless sway on a software Vulkan
 (lavapipe), default colours.*
-
-Either binary can be the other: the difference is `-tabs`, `-panes` and
-`-no-decorations`, which `st -help` and `pt -help` show with their defaults,
-and any of them can be set in the config file. Not on Linux yet: split panes,
-the blur behind the window (the surface is translucent over whatever is
-behind) and folder icons, which on the Mac are SF Symbols. A compositor that
-insists on drawing its own decorations still draws them around `pt`.
 
 ## Performance
 
@@ -269,7 +175,7 @@ equalized setup from inside every terminal before measuring anything.
   reloads leave the current configuration active.
 - Lazy glyph rasterization, a persistent GPU glyph cache, damage-driven
   rendering, and transactional, flicker-free resize frames.
-- One self-contained binary per brand, no generic windowing toolkit, and
+- One self-contained binary, no generic windowing toolkit, and
   conservative clipboard and host-window access policies by default.
 
 Three of the four options in the entries above — the sidebar tab list, panes,
@@ -340,7 +246,7 @@ Build the default `install` group:
 ./build
 ```
 
-This builds both `st` and `pt`.
+This builds `st`.
 
 Common build options:
 
@@ -357,8 +263,6 @@ Start the default shell:
 ```sh
 ./st
 ```
-
-Use `./pt` instead for the Pretty brand; every option below is identical.
 
 Run a command:
 
@@ -407,8 +311,8 @@ Use `./st -v` to print the build version without opening a window,
 terminal, colour, clipboard, and window-policy options, and
 `./st -printConfig` for a config file with every option at its default. Boolean flags use
 `-flag` to enable and `+flag` to disable. `SHITTY_FONT_SIZE` sets the default
-font size for `st`; `PRETTY_FONT_SIZE` does the same for `pt`. `-fontsize`
-takes precedence. The `(default: false)` shown for `-login` is the hard
+font size for `st`. `-fontsize` takes precedence. The `(default: false)`
+shown for `-login` is the hard
 default for an ordinary shell launch: a macOS desktop launch uses a login
 shell unless `+login` or `login = false` explicitly disables it.
 
@@ -423,8 +327,7 @@ process environment variable before parsing. Command-line flags take
 precedence over the file, and a broken or unknown entry prints a warning
 to stderr without keeping the terminal from starting. The repository's
 [`shitty.toml`](bin/st/shitty.toml) is a working example that documents every
-option, including the command-line-only controls. Pretty uses
-`~/.config/pretty/pretty.toml` and the equivalent [`pretty.toml`](bin/pt/pretty.toml).
+option, including the command-line-only controls.
 
 `-printConfig` writes that file to standard output, so a configuration can
 be started from the shipped one without hunting for the repository:
@@ -434,10 +337,9 @@ mkdir -p ~/.config/shitty && ./st -printConfig > ~/.config/shitty/shitty.toml
 ```
 
 What it prints is the example config itself, embedded in the binary at build
-time — every option at its default, with the comment that explains each one,
-and `pt -printConfig` writing Pretty's copy rather than Shitty's. Options
-with no default of their own, and the ones that follow `colorScheme`, are
-printed commented out with a value to uncomment.
+time — every option at its default, with the comment that explains each one.
+Options with no default of their own, and the ones that follow `colorScheme`,
+are printed commented out with a value to uncomment.
 
 A minimal file overriding a few of those defaults:
 
@@ -480,17 +382,10 @@ All but the quick window are on by default; with each of them turned off
 (`-tabBar top`, `+panes`, `+layeredWindow`, `+autoHideChrome`) the window is
 upstream's, the one described everywhere above.
 
-**On Linux the two binaries split.** `st` is the plain terminal there: one
-shell to a window, no title bar, no tabs, no tab list and no panes, meant for a
-tiling compositor that arranges the windows itself and for hands that stay on
-the keyboard. The chords a tab or a split would take (`Ctrl+Shift+T`,
-`Ctrl+Shift+[`/`]`, `Ctrl+Shift+H`/`J`/`K`/`L`, `Ctrl+Shift+B`) reach the program
-inside instead. The prompt editor, colours, the colour scheme and the
-translucency are all there. `pt` is the one with the window drawn around the
-terminal, described below. The difference is only in the defaults
-(`-tabs`, `-panes`, `-no-decorations`, which `st -help` and `pt -help` show),
-so either can be made the other in its config file. On macOS both binaries
-have everything.
+st takes the options-table defaults on every platform. The workspace UI that
+draws the tab list and chrome is on the `macos` and `linux` branches; on this
+branch the options parse and the core honors them, but no tab-list or
+client-side chrome is drawn.
 
 `-tabBar sidebar` moves the tab list from the title-bar strip to a vertical
 column down the window's edge. A split tab shows there as a group: one row per
@@ -558,6 +453,9 @@ it has one): it is there after a restart even when empty. An ordinary tab's
 place in a folder lasts as long as the window. `Cmd+1`..`Cmd+9` count tabs as the list
 shows them, shut folders included.
 
+The layered/glass window UI described below lives on the `macos` branch; on
+this branch the options parse and are accepted, but no UI draws them.
+
 Under `-backgroundBlur glass` the active tab sits on a pill of glass, and
 `-sidebarTabTint` says how opaque that pill is, `0` to `100` on the same scale
 as `-backgroundOpacity`: `100` paints it the terminal background flat, `0`
@@ -583,21 +481,6 @@ edge then brings the list out over the terminal, buttons and all, without
 resizing it; it goes again a moment after the pointer leaves it, or when a
 tab in it is picked, and the panel's sidebar button docks it back.
 `+layeredWindow` turns it off.
-
-On Wayland `pt` draws the same window itself (and `st` does too, given
-`-tabs +no-decorations`), client-side
-decorations included: the surface, the tab list with its pill, folders and
-bookmarks, the buttons (close, minimise, maximise) and the panel's title bar are
-painted on the CPU, and the terminal is the Vulkan panel laid over them with
-its bottom corners cut round. The window moves by its surface and resizes by
-its edges; a double click on the surface maximises it. `Ctrl+Shift+B` does
-what `Cmd+B` does, and the list comes out at the left edge the same way. A
-click on a row switches to it, on a folder's label shuts or opens it, on a
-bookmark opens it, and `+` opens a tab. The right button, renaming in place
-and drag and drop work as described in [On Linux](#on-linux); the blur behind
-the window does not yet (the surface is translucent over whatever is behind).
-A compositor that insists on its own decorations still gets them around this
-window.
 
 Without it, under glass the sidebar is a flat tone apart from the terminal,
 toward the foreground colour - lighter on a dark theme, greyer on a light
@@ -641,8 +524,10 @@ quick-terminal window and both tab-bar placements are macOS-only.
 
 ### Command palette
 
-`Cmd+K` (in `pt` on Linux `Ctrl+Shift+K`) opens a palette over the middle of
-the terminal: one list of everything that can be opened, searched as you type
+The palette UI lives on the `macos` and `linux` branches; the palette logic itself is core.
+
+`Cmd+K` (on Linux `Ctrl+Shift+K`) opens a palette over the middle of the terminal: one list of
+everything that can be opened, searched as you type
 with the matched letters lit, in sections — Bookmarks, SSH Hosts, Folders,
 Apps, Snippets, Environments, Actions — with the picked row's details beside it. Nothing
 typed, it shows what was picked lately and the actions. A prefix narrows it:
@@ -732,64 +617,22 @@ explicitly for trusted applications.
 
 ### Homebrew (macOS, Apple silicon)
 
-The app, into `/Applications`:
-
-```sh
-brew install --cask KiboMibo/tap/shitty-app
-```
-
-Or the bare binaries, onto `PATH`:
-
-```sh
-brew install KiboMibo/tap/shitty
-brew install KiboMibo/tap/pretty
-```
-
-The [tap](https://github.com/KiboMibo/homebrew-tap) carries the cask and both
-formulae pinned to a release of this fork; it is bumped by hand after each
-release. `Shitty.app` is only ad-hoc signed (see below), so the cask clears
-its quarantine flag on install. The same portable binaries
-(`st-darwin-arm64.tar.gz` and `pt-darwin-arm64.tar.gz`, nothing dynamically
-linked outside the system) are attached to every
-[GitHub release](https://github.com/KiboMibo/shitty/releases).
-
-The formulae install bare binaries; `dev/make_app.sh` wraps an already-built
-`st`/`pt` into a proper `Shitty.app`/`Pretty.app` bundle (Dock/Finder launch,
-menu bar name, `Info.plist` icon instead of the runtime fallback):
-
-```sh
-./dev/make_app.sh
-```
-
-If another formula already owns `pt` on `PATH` (`tcl-tk` does), run
-`brew link --overwrite pretty` first so the script picks up the right binary.
-
-Prebuilt bundles (`Shitty.app.zip`, `Pretty.app.zip`) are attached to every
-[GitHub release](https://github.com/KiboMibo/shitty/releases) too, for anyone who
-would rather not build from Homebrew. They are only ad-hoc signed (no Apple
-Developer ID, no notarization), so macOS Gatekeeper blocks the first launch
-with "Apple could not verify...". Either right-click the app and choose Open,
-or clear the quarantine flag yourself: `xattr -cr Shitty.app` (or
-`Pretty.app`).
+Prebuilt macOS app bundles and Homebrew casks are produced on the `macos`
+branch.
 
 ### Linux
 
-Both brands are installed side by side:
+Install `st`:
 
 ```sh
 install -Dm755 ./st /usr/local/bin/st
-install -Dm755 ./pt /usr/local/bin/pt
 install -Dm644 bin/st/shitty.desktop \
   /usr/local/share/applications/shitty.desktop
 install -Dm644 bin/st/shitty.svg \
   /usr/local/share/icons/hicolor/scalable/apps/shitty.svg
-install -Dm644 bin/pt/pretty.desktop \
-  /usr/local/share/applications/pretty.desktop
-install -Dm644 bin/pt/pretty.svg \
-  /usr/local/share/icons/hicolor/scalable/apps/pretty.svg
 ```
 
-The desktop files resolve `st`/`pt` through `PATH` and their icons through
+The desktop file resolves `st` through `PATH` and its icon through
 the active icon theme.
 
 ### Nix
@@ -797,9 +640,8 @@ the active icon theme.
 A flake provides the `shitty` package and a development shell:
 
 ```sh
-nix build           # ./result/bin/st and ./result/bin/pt
+nix build           # ./result/bin/st
 nix run             # run st directly
-nix run .#pretty    # run pt directly
 nix develop         # clang toolchain + build dependencies
 ```
 
@@ -862,11 +704,10 @@ graphics protocols such as Kitty graphics or iTerm2 inline images. Sixel is
 supported. Some historical DEC and xterm extensions are intentionally outside
 the supported profile.
 
-The window features described above — the quick-terminal window, the top tab
-bar, panes and auto-hiding chrome — are implemented for macOS only. On
-Linux/Wayland their options parse and are accepted, and nothing appears. The
-sidebar with `-layeredWindow` is the exception, in `pt`: see the Wayland
-paragraph under `-layeredWindow` above.
+The workspace UI described above — the quick-terminal window, the tab bar,
+the sidebar, auto-hiding chrome and the layered/glass window — lives on the
+`macos` branch. On this branch the options parse and are accepted, and no UI
+draws them.
 
 `-backgroundBlur` belongs to that list. `-backgroundOpacity` did too
 until F-vk-alpha, and no longer does; see below.

@@ -172,7 +172,7 @@ def command(**kwargs):
 
 # ponytail: on macOS the CoreText/Metal backend covers the four font packages,
 # and linking Homebrew dylibs only makes the built binary die on the next `brew
-# upgrade` that bumps a soname. This is what dev/build_brew_macos.sh already did
+# upgrade` that bumps a soname. This is what the macOS release build did
 # with an empty PKG_CONFIG_LIBDIR; 62cef373 made it the default instead. simdutf
 # is not a font package, but it is a Homebrew dylib on the same terms, and
 # base64.cpp has a portable path to fall back to.
@@ -376,7 +376,7 @@ if build.target == build.host and os.path.isfile(os.path.join(os.path.dirname(__
                 "from pathlib import Path; Path(r'$(B)/plt-tests.stamp').touch()",
             ],
         ],
-        descr="PT",
+        descr="PL",
         color="green",
     )
 else:
@@ -651,33 +651,9 @@ shitty_icon_data = command(
 )
 
 
-pretty_icon_png = icon_png("pretty_icon_png", "$(S)/bin/pt/pretty.svg", "$(B)/pretty.png")
-
-
-pretty_icon_data = command(
-    name="pretty_icon_data",
-    inputs=[
-        "$(S)/lib/shitty/generate_font_data.py",
-        "$(B)/pretty.png",
-    ],
-    deps=[pretty_icon_png],
-    outputs=["$(B)/pretty_icon_data.h"],
-    cmd=[
-        "python3",
-        "$(S)/lib/shitty/generate_font_data.py",
-        "$(B)/pretty_icon_data.h",
-        "prettyIcon=$(B)/pretty.png",
-    ],
-    descr="IC",
-    color="magenta",
-)
-
-
 # The brand's example config, embedded so -printConfig can write it back
 # out. Same generator as the icons above - it takes any file and emits a
-# byte array - and per brand for the same reason: bin/pt/pretty.toml is
-# the one pt has to print, and shipping shitty.toml inside pt would put
-# the forbidden substring in it (tst/pretty_binary_branding.py).
+# byte array.
 shitty_config_data = command(
     name="shitty_config_data",
     inputs=[
@@ -690,24 +666,6 @@ shitty_config_data = command(
         "$(S)/lib/shitty/generate_font_data.py",
         "$(B)/shitty_config_data.h",
         "shittyExampleConfig=$(S)/bin/st/shitty.toml",
-    ],
-    descr="EC",
-    color="magenta",
-)
-
-
-pretty_config_data = command(
-    name="pretty_config_data",
-    inputs=[
-        "$(S)/lib/shitty/generate_font_data.py",
-        "$(S)/bin/pt/pretty.toml",
-    ],
-    outputs=["$(B)/pretty_config_data.h"],
-    cmd=[
-        "python3",
-        "$(S)/lib/shitty/generate_font_data.py",
-        "$(B)/pretty_config_data.h",
-        "prettyExampleConfig=$(S)/bin/pt/pretty.toml",
     ],
     descr="EC",
     color="magenta",
@@ -759,8 +717,7 @@ font_data = command(
 
 
 # The shell integration's scripts (lib/shitty/shell_integration.cpp), written
-# out at startup for the shell to read. One copy for both brands: the scripts
-# name neither, which tst/pretty_binary_branding.py holds pt to.
+# out at startup for the shell to read. The scripts name no brand.
 shell_integration_data = command(
     name="shell_integration_data",
     inputs=[
@@ -800,7 +757,6 @@ terminal_colors_data = command(
 
 main_source = "$(S)/lib/shitty/main.cpp"
 shitty_main_source = "$(S)/bin/st/main.cpp"
-pretty_main_source = "$(S)/bin/pt/main.cpp"
 fuzz_source = "$(S)/bin/main_fuzz/main.cpp"
 heap_profile_source = "$(S)/lib/shitty/heap_profile.cpp"
 parser_source = "$(S)/lib/vterm/parser.cpp"
@@ -813,7 +769,6 @@ platform_font_sources = {
 }
 platform_renderer_sources = {
     "$(S)/lib/shitty/render_vk.cpp",
-    "$(S)/lib/shitty/ui_wayland_chrome.cpp",
 }
 enabled_font_sources = set()
 if have_freetype_backend:
@@ -821,7 +776,6 @@ if have_freetype_backend:
 enabled_renderer_sources = set()
 if linux:
     enabled_renderer_sources.add("$(S)/lib/shitty/render_vk.cpp")
-    enabled_renderer_sources.add("$(S)/lib/shitty/ui_wayland_chrome.cpp")
 all_libshitty_sources = [
     source for source in build.glob("$(S)/lib/shitty/*.cpp") + build.glob("$(S)/lib/vterm/*.cpp")
     if source not in (heap_profile_source, *unit_sources)
@@ -833,12 +787,6 @@ if darwin:
         "src": "$(S)/lib/shitty/render_metal.mm",
         "inputs": ["$(B)/render_msl.h"],
     })
-    all_libshitty_sources.append("$(S)/lib/shitty/ui_csd_tabs.mm")
-    all_libshitty_sources.append("$(S)/lib/shitty/ui_quick_hotkey.mm")
-    all_libshitty_sources.append("$(S)/lib/shitty/ui_sidebar_tabs.mm")
-    all_libshitty_sources.append("$(S)/lib/shitty/ui_palette.mm")
-    all_libshitty_sources.append("$(S)/lib/shitty/settings_store.mm")
-    all_libshitty_sources.append("$(S)/lib/shitty/ui_settings.mm")
 vterm_source = "$(S)/lib/vterm/vterm.cpp"
 font_embedded_source = "$(S)/lib/shitty/font_embedded.cpp"
 application_source = "$(S)/lib/shitty/application.cpp"
@@ -922,18 +870,6 @@ st = program(
 )
 
 
-pt = program(
-    name="pt",
-    output="$(B)/pt",
-    srcs=[{
-        "src": pretty_main_source,
-        "inputs": ["$(B)/pretty_icon_data.h", "$(B)/pretty_config_data.h"],
-    }],
-    cxxflags=production_path_flags,
-    deps=[libshitty],
-)
-
-
 heap_profile_cxxflags = [
     "-g",
     "-fno-omit-frame-pointer",
@@ -963,8 +899,8 @@ st_memprofile = program(
 )
 
 
-# The control protocol is compiled into both binaries. SHITTY_FOR_TESTS only
-# opens its application entry point and exposes Vterm::testApi().
+# The control protocol is compiled into st. SHITTY_FOR_TESTS only opens its
+# application entry point and exposes Vterm::testApi().
 libshitty_test = library(
     name="libshitty_test",
     srcs=libshitty_test_sources,
@@ -997,18 +933,6 @@ st_test = program(
 )
 
 
-pt_test = program(
-    name="pt_test",
-    output="$(B)/pt_test",
-    srcs=[{
-        "src": pretty_main_source,
-        "inputs": ["$(B)/pretty_icon_data.h", "$(B)/pretty_config_data.h"],
-    }],
-    cppflags=["-DSHITTY_FOR_TESTS=1"],
-    deps=[libshitty_test],
-)
-
-
 main_fuzz = program(
     srcs=[fuzz_source],
     deps=[libshitty_fuzz],
@@ -1033,18 +957,6 @@ st_test_prod_parser = program(
     srcs=[{
         "src": shitty_main_source,
         "inputs": ["$(B)/shitty_icon_data.h", "$(B)/shitty_config_data.h"],
-    }],
-    cppflags=["-DSHITTY_FOR_TESTS=1"],
-    deps=[libshitty_test_prod_parser],
-)
-
-
-pt_test_prod_parser = program(
-    name="pt_test_prod_parser",
-    output="$(B)/pt_test_prod_parser",
-    srcs=[{
-        "src": pretty_main_source,
-        "inputs": ["$(B)/pretty_icon_data.h", "$(B)/pretty_config_data.h"],
     }],
     cppflags=["-DSHITTY_FOR_TESTS=1"],
     deps=[libshitty_test_prod_parser],
@@ -1324,8 +1236,6 @@ python_test_inputs = [
     *build.glob("$(S)/ext/plt/*_ut.cpp"),
     *build.glob("$(S)/ext/plt/tests/*"),
     "$(S)/lib/shitty/application.cpp",
-    "$(S)/bin/pt/pretty.desktop",
-    "$(S)/bin/pt/pretty.toml",
     "$(S)/bin/st/shitty.desktop",
     "$(S)/bin/st/shitty.toml",
     "$(S)/lib/shitty/terminal_colors.json",
@@ -1369,7 +1279,7 @@ for group_index in range(test_group_count):
     ))
 
 
-def make_python_test_groups(name, output_directory, test_binary, test_target, pretty_test_binary, pretty_test_target, descr):
+def make_python_test_groups(name, output_directory, test_binary, test_target, descr):
     result = []
 
     for group_index in range(test_group_count):
@@ -1381,7 +1291,7 @@ def make_python_test_groups(name, output_directory, test_binary, test_target, pr
             # example joins this list with embed_facade_links above; until
             # then tst/test_embed_example.py runs without a binary and
             # reports the gap instead of hiding it.
-            deps=[test_target, pretty_test_target, toml_dump, *([example] if example is not None else [])],
+            deps=[test_target, toml_dump, *([example] if example is not None else [])],
             cmd=[
                 [
                     "python3",
@@ -1395,7 +1305,6 @@ def make_python_test_groups(name, output_directory, test_binary, test_target, pr
             env={
                 "SHITTY_TEST_BINARY": test_binary,
                 **({"SHITTY_EMBED_EXAMPLE_BINARY": "$(B)/example"} if example is not None else {}),
-                "SHITTY_PRETTY_TEST_BINARY": pretty_test_binary,
                 "SHITTY_TOML_DUMP_BINARY": "$(B)/toml_dump",
                 "SHITTY_TEST_FONTCONFIG": "1" if fontconfig else "0",
                 "SHITTY_TEST_PLATFORM": "cocoa" if darwin else "wayland",
@@ -1418,8 +1327,6 @@ python_test_groups = make_python_test_groups(
     "python-tests",
     "$(B)/st_test",
     st_test,
-    "$(B)/pt_test",
-    pt_test,
     "TS",
 )
 python_test_prod_parser_groups = make_python_test_groups(
@@ -1427,34 +1334,16 @@ python_test_prod_parser_groups = make_python_test_groups(
     "python-tests-prod-parser",
     "$(B)/st_test_prod_parser",
     st_test_prod_parser,
-    "$(B)/pt_test_prod_parser",
-    pt_test_prod_parser,
     "TP",
-)
-
-
-pretty_binary_branding = command(
-    name="pretty_binary_branding",
-    inputs=["$(S)/tst/pretty_binary_branding.py"],
-    outputs=["$(B)/tst/pretty-binary-branding.stamp"],
-    deps=[pt],
-    cmd=[
-        ["python3", "tst/pretty_binary_branding.py", "$(B)/pt"],
-        touch_stamp("$(B)/tst/pretty-binary-branding.stamp"),
-    ],
-    cwd="$(S)",
-    descr="PB",
-    color="cyan",
 )
 
 
 production_surface = command(
     inputs=[
         "$(S)/tst/production_surface.py",
-        "$(S)/bin/pt/pretty.toml",
     ],
     outputs=["$(B)/tst/production-surface.stamp"],
-    deps=[st, pt],
+    deps=[st],
     cmd=[
         ["python3", "tst/production_surface.py"],
         touch_stamp("$(B)/tst/production-surface.stamp"),
@@ -1462,7 +1351,6 @@ production_surface = command(
     cwd="$(S)",
     env={
         "SHITTY_PRODUCTION_BINARY": "$(B)/st",
-        "SHITTY_PRETTY_BINARY": "$(B)/pt",
         "SHITTY_TEST_VERSION": shitty_version,
     },
     descr="PS",
@@ -1875,9 +1763,9 @@ mouse_geometry_guard = untimed_command(
 # frontend, the test harness - is asking about the window and is right to.
 # T6.1 put a number on that "everyone else" rather than leaving it an
 # assertion: dropping the restriction red-lines 98 hits across 10 files -
-# composer_ut.cpp 31, ui_csd_tabs_ut.cpp 23, vt_headless_ut.cpp and
-# ui_sidebar_tabs_ut.cpp 12 each, session_ut.cpp 8, then application.cpp,
-# span_shaper.cpp, test_mode.cpp, ui_csd_tabs.mm and application_ut.cpp - and
+# composer_ut.cpp 31, vt_headless_ut.cpp 12, session_ut.cpp 8, the rest in
+# application.cpp, span_shaper.cpp, test_mode.cpp, application_ut.cpp and
+# the macOS tab-UI files since deleted - and
 # every one of them is a window question asked by something that is not a
 # renderer. The restriction stays. What it costs is written down instead: it
 # selects by filename, and the backends check below only knows three names, so
@@ -4675,7 +4563,7 @@ for group_index in range(keyboard_product_group_count):
     ))
 
 
-group("install", st, pt)
+group("install", st)
 
 
 # The lib/vterm boundary: the core includes nothing from lib/shitty.
@@ -4697,7 +4585,7 @@ vterm_boundary = command(
     color="magenta",
 )
 
-add_test(production_surface, pretty_binary_branding, vterm_boundary, border_pixels_guard, mouse_geometry_guard, pane_grid_guard, darwin_call_guard, instrumented=False)
+add_test(production_surface, vterm_boundary, border_pixels_guard, mouse_geometry_guard, pane_grid_guard, darwin_call_guard, instrumented=False)
 if linux:
     add_test(wayland_frame_stall, wayland_title_fallback, instrumented=False)
 # The perf programs link no test of their own, so nothing else builds them:

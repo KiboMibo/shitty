@@ -14,7 +14,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SHITTY = Path(os.environ.get("SHITTY_TEST_BINARY", ROOT / "st"))
-PRETTY = Path(os.environ.get("SHITTY_PRETTY_TEST_BINARY", ROOT / "pt_test"))
 
 TEST_PLATFORM = os.environ.get("SHITTY_TEST_PLATFORM")
 if TEST_PLATFORM is None:
@@ -168,12 +167,8 @@ REPLY_TIMEOUT = 10
 
 
 def ShittyWithTabs(*args, extra_arguments=(), **kwargs):
-    """A Shitty whose window holds more than one tab.
-
-    On Linux st is one shell to a window unless -tabs says otherwise
-    (bin/st/main.cpp, defaultFor): the tab chords stay the program's and
-    a second session cannot be opened. Tests about several sessions ask
-    for tabs out loud rather than lean on a platform's default."""
+    """A Shitty whose window holds more than one tab. Asks for tabs out
+    loud so the test does not lean on the ambient default."""
     return Shitty(*args, extra_arguments=("-tabs", *extra_arguments), **kwargs)
 
 
