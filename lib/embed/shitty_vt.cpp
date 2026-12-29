@@ -1004,6 +1004,22 @@ void shitty_vt_focus(shitty_vt* vt, int focused) {
     ++vt->gridGeneration;
 }
 
+int shitty_vt_select_command_line(shitty_vt* vt) {
+    const bool selected = vt->terminal->selectCommandLine();
+    ++vt->gridGeneration;
+    return selected ? 1 : 0;
+}
+
+int shitty_vt_command_line_undo(shitty_vt* vt, int redo) {
+    const bool done = vt->terminal->commandLineUndo(redo != 0);
+    ++vt->gridGeneration;
+    return done ? 1 : 0;
+}
+
+int shitty_vt_command_line_editable(const shitty_vt* vt) {
+    return const_cast<shitty_vt*>(vt)->terminal->commandLineEditable() ? 1 : 0;
+}
+
 void shitty_vt_preedit(shitty_vt* vt, const uint8_t* text, size_t len, int32_t cursor_begin, int32_t cursor_end) {
     if (text == nullptr && len != 0) {
         return;
