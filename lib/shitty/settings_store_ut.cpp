@@ -357,6 +357,80 @@ STD_TEST_SUITE(SettingsStore) {
         STD_INSIST(s.composer.opts->uriSchemeAllowed(u8"https") && !s.composer.opts->uriSchemeAllowed(u8"git"));
     }
 
+    STD_TEST(SnippetListReplacementsPreserveOrderAndDuplicateNames) {
+        Store s;
+        s.start(u8"snippet = ['same=echo first', 'same=echo middle']\n");
+        STD_INSIST(s.composer.opts->snippets.length() == 2);
+        STD_INSIST(s.composer.opts->snippets[0].name == s.composer.opts->snippets[1].name &&
+                   s.composer.opts->snippets[0].command != s.composer.opts->snippets[1].command);
+
+        s.change(u8"snippet", "same=echo first\nsame=echo middle\nlast=echo last");
+        STD_INSIST(s.composer.opts->snippets.length() == 3);
+        STD_INSIST(s.composer.opts->snippets[0].name == u8"same" && s.composer.opts->snippets[0].command == u8"echo first");
+        STD_INSIST(s.composer.opts->snippets[1].name == u8"same" && s.composer.opts->snippets[1].command == u8"echo middle");
+        STD_INSIST(s.composer.opts->snippets[2].name == u8"last" && s.composer.opts->snippets[2].command == u8"echo last");
+
+        s.change(u8"snippet", "same=echo first\nsame=echo edited\nlast=echo last");
+        STD_INSIST(s.composer.opts->snippets.length() == 3);
+        STD_INSIST(s.composer.opts->snippets[0].name == u8"same" && s.composer.opts->snippets[0].command == u8"echo first");
+        STD_INSIST(s.composer.opts->snippets[1].name == u8"same" && s.composer.opts->snippets[1].command == u8"echo edited");
+        STD_INSIST(s.composer.opts->snippets[2].name == u8"last" && s.composer.opts->snippets[2].command == u8"echo last");
+
+        s.change(u8"snippet", "same=echo first\nlast=echo last");
+        STD_INSIST(s.composer.opts->snippets.length() == 2);
+        STD_INSIST(s.composer.opts->snippets[0].name == u8"same" && s.composer.opts->snippets[0].command == u8"echo first");
+        STD_INSIST(s.composer.opts->snippets[1].name == u8"last" && s.composer.opts->snippets[1].command == u8"echo last");
+        s.change(u8"snippet", "last=echo last");
+        STD_INSIST(s.composer.opts->snippets.length() == 1);
+        STD_INSIST(s.composer.opts->snippets[0].name == u8"last" && s.composer.opts->snippets[0].command == u8"echo last");
+        s.change(u8"snippet", "");
+        STD_INSIST(s.composer.opts->snippets.empty());
+        s.checkFiles();
+    }
+
+    STD_TEST(SnippetCommandsRoundTripLiterallyAcrossRestart) {
+        Store s;
+        s.start(u8"# snippets\n");
+        const char command[] = "  printf 'привет=世界' \"$HOME\" ${HOME} C:\\tmp\\file\t  ";
+        StringBuilder input;
+        input << StringView(u8"unicode=") << StringView(command);
+        s.change(u8"snippet", input.cStr());
+        STD_INSIST(s.composer.opts->snippets.length() == 1);
+        STD_INSIST(s.composer.opts->snippets[0].name == u8"unicode" && s.composer.opts->snippets[0].command == StringView(command));
+        StringBuilder displayed;
+        settingValue(*s.composer.opts, s.field(u8"snippet"), displayed);
+        STD_INSIST(StringView(displayed) == StringView(input));
+        s.change(u8"snippet", input.cStr(), Unchanged);
+
+        Composer& fresh = *s.pool->make<Composer>(s.pool.mutPtr(), *Brand::generic());
+        fresh.config = Config::create(fresh);
+        char program[] = "terminal", config[] = "-config";
+        char* argv[] = {program, config, s.path.cStr(), nullptr};
+        int count = 3;
+        fresh.config->initialize(&count, argv);
+        STD_INSIST(fresh.opts->snippets.length() == 1);
+        STD_INSIST(fresh.opts->snippets[0].name == u8"unicode" && fresh.opts->snippets[0].command == StringView(command));
+        s.checkFiles();
+    }
+
+    STD_TEST(InvalidSnippetCommandsLeaveTheFileAndLiveListUntouched) {
+        Store s;
+        s.start(u8"snippet = ['keep=echo keep']\n");
+        const char* invalid[] = {
+            "changed=echo changed\nbad=",
+            "changed=echo changed\nbad= \t ",
+            "changed=echo changed\nbad=echo \x1b[31m",
+            "changed=echo changed\nbad=echo\rhidden",
+            "changed=echo changed\nbad=echo \x7f",
+        };
+        for (const char* input : invalid) {
+            s.change(u8"snippet", input, Invalid);
+            STD_INSIST(s.composer.opts->snippets.length() == 1);
+            STD_INSIST(s.composer.opts->snippets[0].name == u8"keep" && s.composer.opts->snippets[0].command == u8"echo keep");
+        }
+        s.checkFiles();
+    }
+
     STD_TEST(EveryIntegerAcceptsBothEndpointsAndRejectsBothNeighborsAndText) {
         Store s;
         s.start(u8"backgroundBlur = 'off'\n");

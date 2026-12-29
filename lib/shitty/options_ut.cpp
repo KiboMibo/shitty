@@ -277,7 +277,8 @@ STD_TEST_SUITE(Options) {
         section(u8"Window & Tabs", u8"tabs tabBar panes layeredWindow autoHideChrome transparentTitlebar no-decorations border geometry title titleFallback "
                                  u8"maximized fullscreen sidebarWidth sidebarTabTint sidebarTabColor sidebarTabOpacity panelGap panelRadius paneDividerWidth paneDividerColor");
         section(u8"Behavior", u8"shell directory login shellIntegration promptEditor naturalEditing altScroll autoCopy altSendsEscape modifyOtherKeys kittyCtrlBaseLayout saveLines "
-                             u8"remap snippet uriScheme allowOsc52Read allowWindowOps osc52Select verbose bookmarksFile cloneDirectory teleportLogin dump");
+                             u8"remap uriScheme allowOsc52Read allowWindowOps osc52Select verbose bookmarksFile cloneDirectory teleportLogin dump");
+        section(u8"Snippets", u8"snippet");
         section(u8"Quick Terminal", u8"quick quickHotkey quickGeometry quickCornerRadius quickRememberFrame quickFullscreenHotkey quickCompanion");
         section(u8"Palette", u8"color0 color1 color2 color3 color4 color5 color6 color7 color8 color9 color10 color11 color12 color13 color14 color15");
         STD_INSIST(row == settingRowCount);
