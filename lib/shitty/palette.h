@@ -16,9 +16,9 @@ namespace stl {
     class ObjPool;
 }
 
-// The command palette (Cmd+Shift+K; Ctrl+Shift+K in pt on Linux): one list of
+// The command palette (Cmd+K; Ctrl+Shift+K in pt on Linux): one list of
 // what can be opened - bookmarks, ssh and Teleport hosts, folders, the
-// config's apps and environments, a few actions - searched as one, or
+// config's apps, snippets and environments, a few actions - searched as one, or
 // narrowed by a prefix: @ hosts, / folders, > actions, ! apps, $ env.
 // Everything here is plain data and functions of it, the same on the Mac
 // (ui_palette.mm) and in the window pt draws on Wayland
@@ -31,6 +31,7 @@ enum class PaletteKind : u8 {
     TeleportHost,
     Folder,
     App,
+    Snippet,
     Env,
     Action
 };
@@ -100,7 +101,7 @@ stl::StringView paletteModeName(PaletteMode mode);
 
 // The rows for `text`. With nothing typed: the recents (by `recents`, the
 // item keys most recent first), then the actions. Typed: the matches,
-// sectioned Bookmarks, SSH Hosts, Folders, Apps, Environments, Actions,
+// sectioned Bookmarks, SSH Hosts, Folders, Apps, Snippets, Environments, Actions,
 // each best first, bookmarks and recents ahead of equals; in All mode a
 // section shows at most `perSection`. Replaces what `out` held.
 void paletteQuery(const stl::Vector<PaletteItem>& items, stl::StringView text, const stl::Vector<stl::StringView>& recents, stl::Vector<PaletteRow>& out, size_t perSection = 5);
@@ -161,7 +162,9 @@ void paletteComplete(stl::StringView typed, stl::StringView home, stl::StringBui
 enum class PaletteTarget : u8 {
     NewTab,
     // Typed into the shell at the active tab's prompt.
-    CurrentTab
+    CurrentTab,
+    // Snippet only: paste into the active tab without submitting.
+    Paste
 };
 
 // What opening an item takes. A new tab runs `command` with the

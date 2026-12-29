@@ -218,6 +218,20 @@ void PaletteSession::collect() {
         item.detailValues[1] = app.directory.empty() ? StringView(u8"where the tab is") : app.directory;
         base.pushBack(item);
     }
+    for (const CommandSnippet& snippet : composer.opts->snippets) {
+        PaletteItem item;
+        item.kind = PaletteKind::Snippet;
+        item.title = snippet.name;
+        item.subtitle = snippet.command;
+        item.badge = StringView(u8"snippet");
+        item.key = joined(p, StringView(u8"snippet:"), snippet.name);
+        item.command = snippet.command;
+        item.detailLabels[0] = StringView(u8"Runs");
+        item.detailValues[0] = snippet.command;
+        item.detailLabels[1] = StringView(u8"In");
+        item.detailValues[1] = StringView(u8"the active tab");
+        base.pushBack(item);
+    }
     for (const PaletteEnv& env : composer.opts->paletteEnvs) {
         PaletteItem item;
         item.kind = PaletteKind::Env;
@@ -373,6 +387,26 @@ bool PaletteSession::pick(PaletteTarget target) {
             case PaletteAction::None:
                 break;
         }
+    }
+    if (picked.kind == PaletteKind::Snippet) {
+        const size_t active = sessions->activeIndex();
+        const u64 pane = active < sessions->count() ? sessions->focusedPane(active) : 0;
+        Vterm* const terminal = sessions->activeTerminal();
+        if (pane == 0 || terminal == nullptr || sessions->paneExited(pane)) {
+            return false;
+        }
+        remember(picked);
+        if (target == PaletteTarget::Paste) {
+            terminal->paste(picked.command, false);
+            return true;
+        }
+        if (sessions->paneForeground(pane) == sessions->panePid(pane)) {
+            terminal->paste(picked.command, true);
+            return true;
+        }
+        // A program in front: run it in a new tab, as the palette's apps do.
+        sessions->openCommand(picked.command, StringView(), StringView());
+        return true;
     }
     remember(picked);
     if (picked.kind == PaletteKind::Env) {

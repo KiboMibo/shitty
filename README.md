@@ -524,12 +524,12 @@ quick-terminal window and both tab-bar placements are macOS-only.
 
 ### Command palette
 
-The palette UI lives on the `macos` branch; the palette logic itself is core.
+The palette UI lives on the `macos` and `linux` branches; the palette logic itself is core.
 
-`Cmd+Shift+K` opens a palette over the middle of the terminal: one list of
+`Cmd+K` (on Linux `Ctrl+Shift+K`) opens a palette over the middle of the terminal: one list of
 everything that can be opened, searched as you type
 with the matched letters lit, in sections — Bookmarks, SSH Hosts, Folders,
-Apps, Environments, Actions — with the picked row's details beside it. Nothing
+Apps, Snippets, Environments, Actions — with the picked row's details beside it. Nothing
 typed, it shows what was picked lately and the actions. A prefix narrows it:
 `@` hosts, `/` folders, `>` actions, `!` apps, `$` environments.
 
@@ -541,14 +541,26 @@ typed, it shows what was picked lately and the actions. A prefix narrows it:
   lists the directories it starts, `Tab` completes it.
 - **Apps** and **environments** are the config's `[[app]]` (`name`, `command`,
   `dir`) and `[[env]]` (`name`, every other key a variable) tables.
+- **Snippets** are the config's `snippet = ["name=command"]` array (or repeated
+  `-snippet name=command`): a named command for the active tab. `Return` runs
+  it at the shell's prompt — in a new tab when a program is in front —
+  `Shift+Return` pastes it without running, and an exited pane refuses both.
 - **Actions**: New Tab, Open Folder…, Clone Repository… — the last
   asks for a URL (`> clone https://…`) and clones it into `-cloneDirectory`
   (`~/Projects`), in a new tab that then stays in the clone.
 
+On macOS, open **Settings → Snippets** (`Cmd+,`) and choose **Add…**. Enter a
+**Name** and a single-line **Command**, then **Save**: it is available in
+`Cmd+K` immediately, without running it. Select a row to **Edit…** or
+**Delete…** (with confirmation); **Cancel** leaves the configuration unchanged.
+Names cannot contain `=` or control characters; commands may contain tabs,
+quotes, `$` and `=`. Changes use the same `snippet` config array shown above.
+
 `Return` opens the row in a new tab, `Option+Return` (`Alt+Return` on Linux) in
 the tab you are in — typed at its
 shell's prompt as `cd`, `ssh` or `export`, or in a new tab when a program is in
-front. `Cmd+B` (`Ctrl+B`) pins the picked host or folder as a bookmark.
+front. Snippets are the exception: `Return` runs at the active tab's prompt,
+`Shift+Return` pastes without running. `Cmd+B` (`Ctrl+B`) pins the picked host or folder as a bookmark.
 `Esc`, the chord again, or a click elsewhere closes it.
 
 ### The command line as a text field
